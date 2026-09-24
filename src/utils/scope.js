@@ -1,0 +1,138 @@
+// Scope helpers for the staff portal. Every staff page derives its
+// permissions from the staff member's jmis_staff row + their
+// jmis_staff_assignments for the CURRENT academic session:
+//   class_teacher of X  → full access to class X (all subjects, students, results)
+//   subject_teacher X/S → access to subject S in class X only
+//   no assignments      → "general staff" mode: profile/announcements only
+
+import { supabase } from "../supabaseClient.js";
+
+const STAFF_COLS =
+  "id, name, staff_no, sex, designation, department, email, phone, address, class_assigned, subjects, profile_pic, status, auth_user_id";
+
+export async function fetchStaffScope(email) {
+  if (!email) return null;
+  const { data: staff, error } = await supabase
+    .from("jmis_staff")
+    .select(STAFF_COLS)
+    .ilike("email", email)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  if (!staff) return null;
+
+  // current session for assignment filtering
+  let session = "";
+  try {
+    const { data: settings } = await supabase.from("jmis_settings").select("session").limit(1);
+    session = settings?.[0]?.session || "";
+  } catch (_) {/* optional */}
+
+  let assignments = [];
+  try {
+    const { data } = await supabase
+      .from("jmis_staff_assignments")
+      .select("id, class, subject, assignment_type, academic_session")
+      .eq("staff_id", staff.id);
+    // keep rows without a session set (legacy) or matching the current session
+    assignments = (data || []).filter((a) => !a.academic_session || !session || a.academic_session === session);
+  } catch (_) {/* table may be empty/missing — general mode */}
+
+  const classTeacherClasses = [
+    ...new Set(assignments.filter((a) => a.assignment_type === "class_teacher").map((a) => a.class)),
+  ];
+  const subjectPairs = assignments
+    .filter((a) => a.assignment_type === "subject_teacher" && a.subject)
+    .map((a) => ({ class: a.class, subject: a.subject }));
+  const allClasses = [...new Set(assignments.map((a) => a.class))];
+
+  return {
+    staff,
+    session,
+    assignments,
+    classTeacherClasses,
+    subjectPairs,
+    allClasses,
+    isGeneral: assignments.length === 0,
+    isClassTeacherOf: (cls) => classTeacherClasses.includes(cls),
+    // subjects a staff may touch in a given class (class teacher → null = all)
+    subjectsOf: (cls) => {
+      if (classTeacherClasses.includes(cls)) return null; // all subjects
+      return subjectPairs.filter((p) => p.class === cls).map((p) => p.subject);
+    },
+    mayTeach: (cls, subject) =>
+      classTeacherClasses.includes(cls) ||
+      subjectPairs.some((p) => p.class === cls && p.subject === subject),
+  };
+}
+
+// Class names are spelled differently across the schema ("Year 1" in
+// jmis_staff_assignments vs "Year1" in jmis_result). Normalize before any
+// scope comparison so the guard matches regardless of source formatting.
+export function normCls(v) {
+  return String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+export function normSub(v) {
+  return String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+// Defensive re-check for verbatim-copied pages (Result, CbtQuestions):
+// returns true when `scope` may write this row of `table`, plus a reason.
+export function guardWrite(scope, table, rows) {
+  if (!scope || scope.isGeneral) return { ok: false, reason: "No class assignment — portal write access is disabled." };
+  const email = String(scope.staff?.email || "").toLowerCase();
+  const t = String(table || "").toLowerCase();
+  const list = Array.isArray(rows) ? rows : [rows];
+  const mayClass = (cls) => !!cls && scope.allClasses.some((c) => normCls(c) === normCls(cls));
+  const mayPair = (cls, subject) => {
+    if (!mayClass(cls)) return false;
+    if (scope.classTeacherClasses.some((c) => normCls(c) === normCls(cls))) return true;
+    return scope.subjectPairs.some(
+      (p) => normCls(p.class) === normCls(cls) && normSub(p.subject) === normSub(subject)
+    );
+  };
+
+  for (const raw of list) {
+    const row = raw || {};
+    if (t === "jmis_auditlogs" || t === "jmis_staff_attendance") continue; // logging + own gate record
+    if (t === "jmis_result") {
+      const cls = row.studentClass ?? row.class;
+      if (!mayClass(cls)) return { ok: false, reason: `You may only upload results for your assigned classes (${scope.allClasses.join(", ")}).` };
+    } else if (t.startsWith("jmis_cbt")) {
+      if (!mayPair(row.class, row.subject)) {
+        return { ok: false, reason: `You may only create CBT sessions for: ${scope.subjectPairs.map((p) => `${p.subject} (${p.class})`).join(", ") || scope.allClasses.join(", ")}.` };
+      }
+    } else if (t === "jmis_announcements") {
+      const aud = String(row.audience || "");
+      const cls = aud.startsWith("class:") ? aud.slice(6) : null;
+      if (aud !== "all_staff" && !(cls && mayClass(cls))) {
+        return { ok: false, reason: "Announcements may target all staff or one of your assigned classes only." };
+      }
+      if (row.created_by && String(row.created_by).toLowerCase() !== email) {
+        return { ok: false, reason: "Announcements must be created under your own account." };
+      }
+    } else if (t === "jmis_notes" || t === "jmis_assignments" || t === "jmis_lesson_plans" || t === "jmis_scheme_of_work") {
+      const subjectOk =
+        scope.classTeacherClasses.some((c) => normCls(c) === normCls(row.class)) ||
+        scope.subjectPairs.some((p) => normCls(p.class) === normCls(row.class) && normSub(p.subject) === normSub(row.subject));
+      if (!mayClass(row.class) || !subjectOk) {
+        return { ok: false, reason: `This resource targets a class/subject outside your assignment (${row.class} · ${row.subject}).` };
+      }
+    } else if (t === "jmis_class_participation" || t === "jmis_student_reviews") {
+      if (!mayPair(row.class, row.subject)) {
+        return { ok: false, reason: `You may only record ${row.subject || "?"} for ${row.class || "?"} if it is assigned to you.` };
+      }
+    } else if (t === "jmis_attendance") {
+      // class attendance — class teachers only
+      if (!scope.classTeacherClasses.some((c) => normCls(c) === normCls(row.class))) {
+        return { ok: false, reason: "Only class teachers may take attendance for a class." };
+      }
+    }
+    // other tables: student profile edits etc. — allowed, pages validate
+  }
+  return { ok: true };
+}
+
+export async function signOutSupabase() {
+  try { await supabase.auth.signOut(); } catch (_) {/* best effort */}
+}
