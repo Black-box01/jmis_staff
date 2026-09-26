@@ -1,0 +1,1 @@
+Standard Next.js scripts: `npm run dev` / `build` / `start` / `lint`; requires `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_ADMIN_URL`, `NEXT_PUBLIC_WEBSITE_URL` in the environment.

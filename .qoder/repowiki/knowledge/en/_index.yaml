@@ -1,0 +1,32 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en-US
+branch: main
+nodes_managed: true
+exported_at: "2026-09-26T06:20:21Z"
+modules:
+    "":
+        dir_name: JMI School Staff Portal (Next.js App Router)
+        title: JMI School Staff Portal (Next.js App Router)
+        scope:
+            - README.md
+            - .gitignore
+            - package.json
+            - package-lock.json
+            - next.config.mjs
+            - eslint.config.mjs
+            - jsconfig.json
+        source_files: []
+        children:
+            - app_routes
+        depends_on: []
+        related_to: []
+    app_routes:
+        dir_name: Next.js App Router Pages & Route Groups
+        title: Next.js App Router Pages & Route Groups
+        scope:
+            - app/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []

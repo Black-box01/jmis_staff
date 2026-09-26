@@ -1,0 +1,1 @@
+Next.js 16 + React 19 with the App Router; Supabase client for auth/data; Bootstrap 5 + react-bootstrap for UI; Chart.js via react-chartjs-2 for dashboards; html5-qrcode for barcode/QR capture; xlsx for spreadsheet import; EmailJS for notifications.

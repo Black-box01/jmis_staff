@@ -1,0 +1,3 @@
+- Authenticated feature pages are placed under the `(staff)/` route group so the shared `StaffShell` layout is applied automatically to every child route.
+- Route files act as thin presentational shells that delegate rendering to reusable components under `src/components` rather than implementing UI inline.
+- Client-side routing decisions (auth redirects) are performed inside `useEffect` using `next/navigation`'s `useRouter` combined with `supabase.auth.getSession()`.

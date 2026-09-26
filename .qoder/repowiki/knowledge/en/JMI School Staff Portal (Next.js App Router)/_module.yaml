@@ -1,0 +1,14 @@
+schema_version: 1
+module_path: ""
+title: JMI School Staff Portal (Next.js App Router)
+scope:
+    - README.md
+    - .gitignore
+    - package.json
+    - package-lock.json
+    - next.config.mjs
+    - eslint.config.mjs
+    - jsconfig.json
+source_files: []
+depends_on: []
+related_to: []
