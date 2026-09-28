@@ -8,20 +8,44 @@ import { RiLockPasswordLine, RiMailLine, RiTeamLine, RiEyeLine, RiEyeOffLine } f
 import "../styles/AdminPages.css";
 import "../styles/StaffShell.css";
 
-// Staff portal sign-in — email + password only (accounts are provisioned by
-// the admin on the Staff Accounts page; no Google sign-in here).
+// Staff portal sign-in — email OR full name + password (accounts are provisioned
+// by the admin on the Staff Accounts page; no Google sign-in here). A name login
+// is resolved to the account's email via jmis_staff before signing in, so staff
+// can later replace their provisional email on the Profile page without losing
+// their familiar name login.
 export default function StaffLogin() {
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState("");
   const [showRecovery, setShowRecovery] = useState(false);
 
+  // "Ms. Nakie Doris" / "ms nakie doris" / "NAKIE DORIS" all match the stored
+  // name "Nakie Doris" (names are saved without titles).
+  const normalizeName = (v) =>
+    v.trim().replace(/^\s*(mrs?|ms|mr|miss|madam?|dr|prof)\.?\s+/i, "").replace(/\s+/g, " ").trim();
+
+  const resolveNameToEmail = async (name) => {
+    const target = normalizeName(name);
+    if (!target) throw new Error("Enter your full name or email");
+    const { data, error } = await supabase
+      .from("jmis_staff")
+      .select("name, email")
+      .ilike("name", target);
+    if (error) throw new Error("Could not look up your name — use your email instead");
+    const emails = [...new Set((data || []).map((r) => r.email).filter(Boolean))];
+    if (emails.length === 0) throw new Error("No staff account found for that name — check the spelling or sign in with your email");
+    if (emails.length > 1) throw new Error("Several staff share that name — please sign in with your email instead");
+    return emails[0];
+  };
+
   const signIn = async (e) => {
     e.preventDefault();
     setBusy(true);
     try {
+      let email = identifier.trim();
+      if (!email.includes("@")) email = await resolveNameToEmail(email);
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
       // successful sign-in -> layout redirects to /home automatically
@@ -63,13 +87,13 @@ export default function StaffLogin() {
 
         {!showRecovery ? (
           <form onSubmit={signIn} className="staff-login-form">
-            <label className="ap-label"><RiMailLine /> Email</label>
+            <label className="ap-label"><RiMailLine /> Email or Full Name</label>
             <input
-              type="email"
+              type="text"
               className="ap-input mb-3"
-              placeholder="you@jemischool.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@jmischool.com  ·  or your full name"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
               required
               autoFocus
             />
@@ -101,8 +125,8 @@ export default function StaffLogin() {
               {busy ? "Signing in..." : "Sign in"}
             </button>
             <p className="staff-login-hint">
-              <RiTeamLine /> Accounts are created by the school administrator. If this is your first login,
-              use the password you were given and change it on your Profile page.
+              <RiTeamLine /> Accounts are created by the school administrator. Sign in with your email
+              or your full name — on first login, change your password and enter your personal email on your Profile page.
             </p>
           </form>
         ) : (

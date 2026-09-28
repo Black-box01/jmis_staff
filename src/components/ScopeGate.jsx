@@ -14,9 +14,10 @@ import { RiForbidLine } from "react-icons/ri";
 export default function ScopeGate({ children }) {
   const scope = useContext(StaffContext);
   const ref = useRef(null);
+  const academic = scope?.isAcademic !== false;
 
   useEffect(() => {
-    if (!scope || scope.isGeneral || !ref.current) return;
+    if (!scope || scope.isGeneral || !academic || !ref.current) return;
 
     const allowedClasses = new Set(scope.allClasses.map(normCls));
     const pairKeys = new Set(
@@ -64,9 +65,21 @@ export default function ScopeGate({ children }) {
     const observer = new MutationObserver(prune);
     observer.observe(ref.current, { childList: true, subtree: true, attributes: true, attributeFilter: ["value"] });
     return () => observer.disconnect();
-  }, [scope]);
+  }, [scope, academic]);
 
   if (!scope) return null;
+
+  if (!academic) {
+    return (
+      <div className="ap-card">
+        <div className="ap-card-head"><RiForbidLine /> Restricted</div>
+        <div className="ap-empty pad">
+          Your account is Non-Academic, so results and CBT tools are not available.
+          If that is a mistake, ask the school administrator to move you to the Academic department.
+        </div>
+      </div>
+    );
+  }
 
   if (scope.isGeneral) {
     return (

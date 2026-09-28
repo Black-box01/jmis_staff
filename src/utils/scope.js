@@ -10,15 +10,30 @@ import { supabase } from "../supabaseClient.js";
 const STAFF_COLS =
   "id, name, staff_no, sex, designation, department, email, phone, address, class_assigned, subjects, profile_pic, status, auth_user_id";
 
-export async function fetchStaffScope(email) {
-  if (!email) return null;
-  const { data: staff, error } = await supabase
-    .from("jmis_staff")
-    .select(STAFF_COLS)
-    .ilike("email", email)
-    .limit(1)
-    .maybeSingle();
-  if (error) throw error;
+export async function fetchStaffScope(email, userId) {
+  if (!email && !userId) return null;
+  // Prefer the auth-user link: staff can replace their login email on the
+  // Profile page, and their scope must keep resolving either way.
+  let staff = null;
+  let error = null;
+  if (userId) {
+    ({ data: staff, error } = await supabase
+      .from("jmis_staff")
+      .select(STAFF_COLS)
+      .eq("auth_user_id", userId)
+      .limit(1)
+      .maybeSingle());
+    if (error) throw error;
+  }
+  if (!staff && email) {
+    ({ data: staff, error } = await supabase
+      .from("jmis_staff")
+      .select(STAFF_COLS)
+      .ilike("email", email)
+      .limit(1)
+      .maybeSingle());
+    if (error) throw error;
+  }
   if (!staff) return null;
 
   // current session for assignment filtering
@@ -54,6 +69,9 @@ export async function fetchStaffScope(email) {
     subjectPairs,
     allClasses,
     isGeneral: assignments.length === 0,
+    // Non-Academic staff (minders, assistants, security, cleaners…) may not
+    // touch anything academic-related, even if a class assignment exists.
+    isAcademic: String(staff.department || "").toLowerCase() !== "non-academic",
     isClassTeacherOf: (cls) => classTeacherClasses.includes(cls),
     // subjects a staff may touch in a given class (class teacher → null = all)
     subjectsOf: (cls) => {
@@ -82,6 +100,10 @@ export function guardWrite(scope, table, rows) {
   if (!scope || scope.isGeneral) return { ok: false, reason: "No class assignment — portal write access is disabled." };
   const email = String(scope.staff?.email || "").toLowerCase();
   const t = String(table || "").toLowerCase();
+  const ACADEMIC_TABLES = ["jmis_result", "jmis_notes", "jmis_assignments", "jmis_lesson_plans", "jmis_scheme_of_work", "jmis_class_participation", "jmis_student_reviews", "jmis_attendance"];
+  if (scope.isAcademic === false && (t.startsWith("jmis_cbt") || ACADEMIC_TABLES.includes(t))) {
+    return { ok: false, reason: "Non-academic staff cannot use academic features — ask the administrator if your department is wrong." };
+  }
   const list = Array.isArray(rows) ? rows : [rows];
   const mayClass = (cls) => !!cls && scope.allClasses.some((c) => normCls(c) === normCls(cls));
   const mayPair = (cls, subject) => {

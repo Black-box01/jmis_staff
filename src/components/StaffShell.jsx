@@ -70,7 +70,9 @@ export default function StaffShell({ children }) {
     }
     const email = session.user?.email;
     try {
-      const s = await fetchStaffScope(email);
+      // match by auth-user id first so the profile keeps resolving after the
+      // staff replaces their provisional login email on the Profile page
+      const s = await fetchStaffScope(email, session.user?.id);
       if (!s) {
         toast.error("No staff record found for this email. Please use the Admin Dashboard or contact the school office.");
         await signOutSupabase();
@@ -170,10 +172,11 @@ export default function StaffShell({ children }) {
 
   // ---------- shell ----------
 
-  const teaching = !scope.isGeneral;
+  const academic = scope.isAcademic !== false; // default: treat as Academic
+  const teaching = !scope.isGeneral && academic;
   const items = NAV.filter((n) => {
     if (n.need === "teaching" && !teaching) return false;
-    if (n.need === "classTeacher" && scope.classTeacherClasses.length === 0 && scope.allClasses.length === 0) return false;
+    if (n.need === "classTeacher" && (!academic || (scope.classTeacherClasses.length === 0 && scope.allClasses.length === 0))) return false;
     return true;
   });
   const ctxValue = { ...scope, signOut, reload: resolve };
@@ -203,7 +206,12 @@ export default function StaffShell({ children }) {
             })}
           </nav>
           <div className="staff-side-foot">
-            {scope.isGeneral && !collapsed && (
+            {!academic && !collapsed && (
+              <p className="staff-general-note">
+                Non-academic staff — academic features are disabled for your account.
+              </p>
+            )}
+            {academic && scope.isGeneral && !collapsed && (
               <p className="staff-general-note">
                 General staff — class features unlock once the admin assigns you a class/subject.
               </p>

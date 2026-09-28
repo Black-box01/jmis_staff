@@ -5,17 +5,20 @@ import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
 import { logAction } from "../api/auditLog.js";
 import { toast } from "react-toastify";
-import { RiUserLine, RiLockLine, RiTimeLine, RiSaveLine } from "react-icons/ri";
+import { RiUserLine, RiLockLine, RiTimeLine, RiSaveLine, RiMailLine } from "react-icons/ri";
 import "../styles/AdminPages.css";
 
 // Own record (read-only — the admin edits staff profiles), gate sign-in/out
-// history, and password change (auth.updateUser works with the anon key for
-// the signed-in user, no service key needed here).
+// history, password change (auth.updateUser works with the anon key for
+// the signed-in user), and self-service replacement of the provisional login
+// email (goes through /api/staff-self with the service-role key server-side).
 export default function StaffProfile() {
   const scope = useContext(StaffContext);
   const [pw, setPw] = useState({ next: "", confirm: "" });
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState([]);
+  const [emailForm, setEmailForm] = useState({ next: "", confirm: "" });
+  const [emailBusy, setEmailBusy] = useState(false);
 
   const staff = scope?.staff;
 
@@ -41,6 +44,31 @@ export default function StaffProfile() {
     logAction(supabase, { email: staff?.email, role: "staff", action: "staff_password_change", targetTable: "auth", details: {} });
     setPw({ next: "", confirm: "" });
     toast.success("Password updated. Use it the next time you sign in.");
+  };
+
+  const changeEmail = async () => {
+    const next = emailForm.next.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(next)) { toast.warn("Enter a valid email address."); return; }
+    if (next !== emailForm.confirm.trim().toLowerCase()) { toast.error("The two emails do not match."); return; }
+    setEmailBusy(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch("/api/staff-self", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` },
+        body: JSON.stringify({ newEmail: next }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || out.error) throw new Error(out.error || "Could not update email");
+      logAction(supabase, { email: next, role: "staff", action: "staff_email_change", targetTable: "jmis_staff", details: { previous: staff.email } });
+      setEmailForm({ next: "", confirm: "" });
+      toast.success(out.unchanged ? "That is already your email." : `Login email updated to ${next}. You can still sign in with your full name too.`);
+      scope.reload?.();
+    } catch (err) {
+      toast.error(err.message || "Could not update email");
+    } finally {
+      setEmailBusy(false);
+    }
   };
 
   if (!scope || !staff) return null;
@@ -97,6 +125,27 @@ export default function StaffProfile() {
         </div>
 
         <div className="col-lg-6">
+          <div className="ap-card mb-3">
+            <div className="ap-card-head"><span className="ic"><RiMailLine /></span> Change sign-in email</div>
+            <div className="pad">
+              <p className="ap-muted" style={{ fontSize: "0.82rem" }}>
+                The admin created a provisional email for your first login. Replace it with your
+                personal email — from then on sign in with that email (or simply your full name).
+              </p>
+              <div className="mb-3">
+                <label className="ap-label">New email</label>
+                <input className="ap-input" type="email" autoComplete="email" placeholder="you@gmail.com" value={emailForm.next} onChange={(e) => setEmailForm((p) => ({ ...p, next: e.target.value }))} />
+              </div>
+              <div className="mb-3">
+                <label className="ap-label">Confirm new email</label>
+                <input className="ap-input" type="email" autoComplete="email" value={emailForm.confirm} onChange={(e) => setEmailForm((p) => ({ ...p, confirm: e.target.value }))} />
+              </div>
+              <button className="ap-btn blue" disabled={emailBusy || !emailForm.next || !emailForm.confirm} onClick={changeEmail}>
+                <RiSaveLine /> {emailBusy ? "Updating…" : "Update login email"}
+              </button>
+            </div>
+          </div>
+
           <div className="ap-card mb-3">
             <div className="ap-card-head"><span className="ic"><RiLockLine /></span> Change password</div>
             <div className="pad">
