@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-09-26T06:20:21Z"
+exported_at: "2026-09-28T10:06:09Z"
 modules:
     "":
-        dir_name: JMI School Staff Portal (Next.js App Router)
-        title: JMI School Staff Portal (Next.js App Router)
+        dir_name: JMIS Staff Portal (Next.js App Router)
+        title: JMIS Staff Portal (Next.js App Router)
         scope:
             - README.md
             - .gitignore
@@ -22,8 +22,8 @@ modules:
         depends_on: []
         related_to: []
     app_routes:
-        dir_name: Next.js App Router Pages & Route Groups
-        title: Next.js App Router Pages & Route Groups
+        dir_name: Staff Portal App Router Entry Points
+        title: Staff Portal App Router Entry Points
         scope:
             - app/
         source_files: []

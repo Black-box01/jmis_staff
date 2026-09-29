@@ -1,1 +1,0 @@
-Next.js App Router entry points that define the staff portal's root redirect, login page, and authenticated route group layout wrapping all staff feature pages.

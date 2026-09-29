@@ -10,6 +10,14 @@
 - [layout.js](file://app/(staff)/layout.js)
 </cite>
 
+## Update Summary
+**Changes Made**
+- Updated fetchStaffScope function documentation to reflect enhanced user ID parameter support
+- Added documentation for prioritized auth-user linking over email lookups
+- Added new isAcademic flag functionality for fine-grained access control
+- Updated architecture diagrams to show the new authentication flow
+- Enhanced troubleshooting section with non-academic staff scenarios
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
@@ -27,8 +35,11 @@ This document explains the staff scope resolution system used by the staff porta
 The system is designed so that:
 - A class teacher has broad access to one or more classes (all subjects, students, results).
 - A subject teacher has narrower access limited to specific class/subject pairs.
+- Non-academic staff (minders, assistants, security, cleaners) cannot access academic features even if they have class assignments.
 - Staff with no assignments operate in general mode with restricted write access.
 - All write operations are defensively checked before leaving the browser.
+
+**Updated** Enhanced with improved authentication flow and fine-grained access control through the `isAcademic` flag.
 
 ## Project Structure
 The scope resolution system lives primarily in utility modules and is wired into the staff shell and UI components:
@@ -67,6 +78,9 @@ Key responsibilities:
 - Compute class teacher vs subject teacher sets.
 - Expose safe permission checks.
 - Normalize class/subject strings for consistent comparisons.
+- Determine academic vs non-academic staff status.
+
+**Updated** Added support for non-academic staff detection and enhanced authentication flow.
 
 **Section sources**
 - [scope.js:1-67](file://src/utils/scope.js#L1-L67)
@@ -90,8 +104,8 @@ participant Page as "Staff Page"
 User->>Layout : Navigate to /home
 Layout->>Shell : Render StaffShell
 Shell->>Supa : getSession()
-Supa-->>Shell : Session { email }
-Shell->>DB : fetchStaffScope(email)
+Supa-->>Shell : Session { email, id }
+Shell->>DB : fetchStaffScope(email, userId)
 DB-->>Shell : { staff, session, assignments, helpers }
 Shell->>Guard : installWriteGuard()
 Shell->>Page : Provide scope via context
@@ -102,6 +116,8 @@ Guard->>Guard : guardWrite(scope, table, rows)
 Guard-->>Page : Allow or reject with reason
 ```
 
+**Updated** Enhanced authentication flow now includes both email and user ID parameters for more robust staff lookup.
+
 **Diagram sources**
 - [StaffShell.jsx:64-100](file://src/components/StaffShell.jsx#L64-L100)
 - [scope.js:13-67](file://src/utils/scope.js#L13-L67)
@@ -109,9 +125,9 @@ Guard-->>Page : Allow or reject with reason
 
 ## Detailed Component Analysis
 
-### fetchStaffScope and Role Detection
-`fetchStaffScope` performs three main tasks:
-1. Load the staff profile by email from `jmis_staff`.
+### Enhanced fetchStaffScope Function and Role Detection
+`fetchStaffScope` performs three main tasks with enhanced authentication flow:
+1. Load the staff profile by auth-user ID first, then fall back to email lookup from `jmis_staff`.
 2. Read the current academic session from `jmis_settings`.
 3. Load assignments from `jmis_staff_assignments` and filter them by session.
 
@@ -123,30 +139,39 @@ It then builds:
   - `isClassTeacherOf(cls)`
   - `subjectsOf(cls)` returns `null` if class teacher (meaning all subjects), otherwise a list of allowed subjects.
   - `mayTeach(cls, subject)` returns true if the staff is class teacher of the class or explicitly assigned as subject teacher for that pair.
+- `isAcademic`: boolean flag indicating if staff can access academic features based on department type.
+
+**Updated** The function now prioritizes auth-user ID lookup over email lookup for more reliable staff identification, especially when staff change their login emails.
 
 Academic session filtering:
 - Assignments without an academic session are kept for backward compatibility.
 - If a current session exists, only matching assignments are included.
 
 Error handling:
-- Missing staff record returns `null`, which the shell treats as “no staff record found.”
+- Missing staff record returns `null`, which the shell treats as "no staff record found."
 - Errors thrown by Supabase queries are propagated up; the shell catches them and shows an error state.
 - Optional reads of settings and assignments use try/catch blocks to keep the portal functional even if tables are missing or empty.
 
 ```mermaid
 flowchart TD
-Start(["fetchStaffScope(email)"]) --> CheckEmail{"email provided?"}
-CheckEmail --> |No| ReturnNull["return null"]
-CheckEmail --> |Yes| LoadStaff["Load jmis_staff by email"]
-LoadStaff --> StaffFound{"staff found?"}
+Start(["fetchStaffScope(email, userId)"]) --> CheckParams{"email or userId provided?"}
+CheckParams --> |No| ReturnNull["return null"]
+CheckParams --> |Yes| TryAuthLink{"userId provided?"}
+TryAuthLink --> |Yes| LoadByAuth["Load jmis_staff by auth_user_id"]
+TryAuthLink --> |No| LoadByEmail["Load jmis_staff by email"]
+LoadByAuth --> StaffFound{"staff found?"}
+LoadByEmail --> StaffFound
 StaffFound --> |No| ReturnNull
 StaffFound --> |Yes| LoadSession["Read current session from jmis_settings"]
 LoadSession --> LoadAssignments["Load jmis_staff_assignments for staff_id"]
 LoadAssignments --> FilterSession["Keep legacy rows or rows matching session"]
 FilterSession --> BuildSets["Build classTeacherClasses, subjectPairs, allClasses"]
-BuildSets --> Helpers["Expose isClassTeacherOf, subjectsOf, mayTeach"]
+BuildSets --> CheckAcademic["Determine isAcademic flag"]
+CheckAcademic --> Helpers["Expose isClassTeacherOf, subjectsOf, mayTeach"]
 Helpers --> ReturnScope["Return scope object"]
 ```
+
+**Updated** Enhanced flow diagram showing prioritized authentication lookup and academic staff detection.
 
 **Diagram sources**
 - [scope.js:13-67](file://src/utils/scope.js#L13-L67)
@@ -155,7 +180,7 @@ Helpers --> ReturnScope["Return scope object"]
 - [scope.js:13-67](file://src/utils/scope.js#L13-L67)
 
 ### Class and Subject Normalization Utilities
-To avoid mismatches caused by inconsistent spelling across tables (for example, spaces, capitalization, or different formats like “Year 1” vs “Year1”), the system provides:
+To avoid mismatches caused by inconsistent spelling across tables (for example, spaces, capitalization, or different formats like "Year 1" vs "Year1"), the system provides:
 - `normCls(v)`: lowercases and removes non-alphanumeric characters.
 - `normSub(v)`: same normalization for subjects.
 
@@ -211,15 +236,18 @@ PairCheck --> |No| Deny["Return false"]
 - [scope.js:57-66](file://src/utils/scope.js#L57-L66)
 
 ### Defensive Write Guard
-The write guard patches Supabase’s `insert`, `update`, and `upsert` methods to run `guardWrite` before sending requests. If a write is outside the staff’s scope, it is blocked locally and surfaced as a toast message.
+The write guard patches Supabase's `insert`, `update`, and `upsert` methods to run `guardWrite` before sending requests. If a write is outside the staff's scope, it is blocked locally and surfaced as a toast message.
 
 `guardWrite` enforces rules such as:
 - General staff cannot write to teaching-related tables.
+- Non-academic staff cannot access academic features regardless of class assignments.
 - Results uploads must target assigned classes.
 - CBT sessions require explicit class/subject assignment.
-- Announcements can target all staff or one of the staff’s assigned classes.
+- Announcements can target all staff or one of the staff's assigned classes.
 - Notes, assignments, lesson plans, and scheme of work require valid class/subject combinations.
 - Attendance requires class teacher status.
+
+**Updated** Enhanced with non-academic staff restrictions that prevent access to academic features even if class assignments exist.
 
 ```mermaid
 flowchart TD
@@ -245,9 +273,12 @@ Block --> End
 The `ScopeGate` component hides out-of-scope options in select elements and datalists. It uses normalized class and subject keys to determine visibility and disables hidden options to prevent selection.
 
 Behavior:
+- For non-academic staff, it displays a restricted message explaining that academic features are unavailable.
 - For general staff, it displays a restricted message explaining that results and CBT tools are unavailable until assignments are made.
 - For scoped staff, it shows a note listing allowed classes and subjects.
 - It observes DOM changes to keep options pruned dynamically.
+
+**Updated** Enhanced to handle non-academic staff scenarios with appropriate messaging.
 
 ```mermaid
 flowchart TD
@@ -268,12 +299,14 @@ Observe --> KeepPruned["Re-prune on changes"]
 ### Staff Shell Integration
 The staff shell:
 - Gets the current session and email.
-- Calls `fetchStaffScope`.
+- Calls `fetchStaffScope` with both email and user ID for enhanced authentication.
 - Handles missing staff records, blocked accounts, and suspended accounts.
 - Sets active scope and installs the write guard.
 - Provides scope via React context to all pages.
 
-Navigation items are filtered based on whether the staff is general or has teaching/class teacher privileges.
+Navigation items are filtered based on whether the staff is general, non-academic, or has teaching/class teacher privileges.
+
+**Updated** Enhanced authentication flow now passes both email and user ID to the scope resolver for more reliable staff identification.
 
 ```mermaid
 sequenceDiagram
@@ -283,12 +316,14 @@ participant Scope as "fetchStaffScope"
 participant Guard as "installWriteGuard"
 participant Context as "StaffContext"
 Shell->>Auth : getSession()
-Auth-->>Shell : Session
-Shell->>Scope : fetchStaffScope(email)
+Auth-->>Shell : Session { email, id }
+Shell->>Scope : fetchStaffScope(email, userId)
 Scope-->>Shell : Scope object
 Shell->>Guard : installWriteGuard()
 Shell->>Context : Provide { ...scope, signOut, reload }
 ```
+
+**Updated** Enhanced sequence diagram showing the new dual-parameter authentication flow.
 
 **Diagram sources**
 - [StaffShell.jsx:64-100](file://src/components/StaffShell.jsx#L64-L100)
@@ -334,20 +369,23 @@ SubjectUtilsJS["subjectUtils.js"] -. "Subject naming" .-> Pages["Pages using sco
 - Minimal network calls: The resolver performs three logical reads: staff profile, current session, and assignments. Assignment filtering happens in memory after retrieval.
 - Lightweight comparisons: `normCls` and `normSub` normalize strings once during comparisons. UI-level pruning uses precomputed sets for faster lookups.
 - Defensive patching: The write guard patches Supabase methods once and short-circuits blocked writes without network overhead.
+- Enhanced authentication: The prioritized auth-user ID lookup reduces failed email lookups and improves reliability when staff change their login emails.
 
 Optimization opportunities:
 - Cache the current session value in local storage or a lightweight store to avoid reading `jmis_settings` on every login.
 - Debounce or memoize expensive UI pruning in `ScopeGate` if many dynamic selects exist.
 - Consider server-side validation and RLS policies to complement client-side guards.
 
+**Updated** Added performance consideration for enhanced authentication flow.
+
 [No sources needed since this section provides general guidance]
 
 ## Troubleshooting Guide
 Common issues and resolutions:
 - No staff record found:
-  - Cause: Email does not match any row in `jmis_staff`.
+  - Cause: Email does not match any row in `jmis_staff` AND no matching `auth_user_id`.
   - Effect: Shell shows an error and signs the user out.
-  - Action: Ensure the staff account exists and the email matches.
+  - Action: Ensure the staff account exists and either the email matches or the `auth_user_id` is properly linked.
 - Blocked or suspended account:
   - Cause: Staff status is blocked or suspended.
   - Effect: Shell renders appropriate screens and prevents normal access.
@@ -356,6 +394,10 @@ Common issues and resolutions:
   - Cause: Attempting to create or update resources outside assigned class/subject.
   - Effect: Write guard blocks the request and shows a toast with a reason.
   - Action: Adjust the selected class/subject or assign the staff appropriately.
+- Non-academic staff access denied:
+  - Cause: Staff member is marked as non-academic in the department field.
+  - Effect: Academic features are disabled regardless of class assignments.
+  - Action: Contact administration to update department classification if academic access is required.
 - Missing or empty assignment tables:
   - Cause: `jmis_staff_assignments` is missing or empty.
   - Effect: Staff operates in general mode; teaching features are disabled.
@@ -364,6 +406,12 @@ Common issues and resolutions:
   - Cause: Different spellings across tables.
   - Effect: Comparisons fail unless normalized.
   - Action: Use `normCls` and `normSub` consistently; rely on `subjectUtils.js` for canonical names.
+- Authentication lookup failures:
+  - Cause: Both `auth_user_id` and email lookups fail.
+  - Effect: Staff cannot access the portal despite having a valid account.
+  - Action: Verify that the `auth_user_id` in the staff record matches the Supabase user ID, or ensure the email matches exactly.
+
+**Updated** Added troubleshooting scenarios for non-academic staff and enhanced authentication issues.
 
 **Section sources**
 - [StaffShell.jsx:72-99](file://src/components/StaffShell.jsx#L72-L99)
@@ -371,6 +419,8 @@ Common issues and resolutions:
 - [scope.js:81-134](file://src/utils/scope.js#L81-L134)
 
 ## Conclusion
-The scope resolution system centralizes staff permissions around a single computed scope object. It distinguishes class teachers from subject teachers, filters assignments by academic session, and exposes safe helpers for UI and write-time checks. The shell ensures scope is resolved once and shared globally, while the write guard provides a final defensive layer against unauthorized modifications. Normalization utilities ensure robust comparisons despite inconsistent data formatting. Together, these components deliver predictable, secure, and maintainable access control for the staff portal.
+The scope resolution system centralizes staff permissions around a single computed scope object. It distinguishes class teachers from subject teachers, filters assignments by academic session, and exposes safe helpers for UI and write-time checks. The shell ensures scope is resolved once and shared globally, while the write guard provides a final defensive layer against unauthorized modifications. Normalization utilities ensure robust comparisons despite inconsistent data formatting. 
+
+**Updated** The enhanced system now includes improved authentication flow with prioritized auth-user ID lookup and fine-grained access control through the `isAcademic` flag, ensuring that non-academic staff cannot access academic features even if they have class assignments. Together, these components deliver predictable, secure, and maintainable access control for the staff portal.
 
 [No sources needed since this section summarizes without analyzing specific files]

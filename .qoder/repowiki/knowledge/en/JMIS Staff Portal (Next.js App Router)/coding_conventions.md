@@ -1,2 +1,2 @@
-- Absolute imports use the `@/` path alias defined in `jsconfig.json` rather than relative paths.
+- Absolute imports use the `@/*` path alias defined in `jsconfig.json` rather than relative paths.
 - Environment variables are accessed through `process.env.NEXT_PUBLIC_*` names declared in `next.config.mjs`.

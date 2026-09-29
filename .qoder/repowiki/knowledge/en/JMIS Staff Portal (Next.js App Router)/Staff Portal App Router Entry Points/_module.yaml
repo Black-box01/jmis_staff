@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: app_routes
-title: Next.js App Router Pages & Route Groups
+title: Staff Portal App Router Entry Points
 scope:
     - app/
 source_files: []

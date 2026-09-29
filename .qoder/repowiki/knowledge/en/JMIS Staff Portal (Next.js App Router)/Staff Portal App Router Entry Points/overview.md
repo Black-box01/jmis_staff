@@ -1,0 +1,1 @@
+Next.js App Router entry points for the JMIS staff portal, providing root metadata, auth-gated redirects, login shell, and an authenticated route group wrapping all staff feature pages.

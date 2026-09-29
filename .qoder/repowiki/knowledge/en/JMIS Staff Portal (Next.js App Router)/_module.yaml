@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: JMI School Staff Portal (Next.js App Router)
+title: JMIS Staff Portal (Next.js App Router)
 scope:
     - README.md
     - .gitignore

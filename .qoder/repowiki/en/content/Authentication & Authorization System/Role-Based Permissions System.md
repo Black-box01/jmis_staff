@@ -13,6 +13,14 @@
 - [cbt_questions page.jsx](file://app/(staff)/cbt_questions/page.jsx)
 </cite>
 
+## Update Summary
+**Changes Made**
+- Enhanced ScopeGate component with non-academic staff restrictions and appropriate UI messaging
+- Added department-based access control for academic vs non-academic departments
+- Updated permission calculation logic to handle non-academic staff restrictions
+- Enhanced UI messaging for different staff categories (non-academic, general, class teacher, subject teacher)
+- Updated write guard to prevent non-academic staff from accessing academic features
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
@@ -25,12 +33,12 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the role-based permissions system used by the staff portal. It focuses on how scope is resolved from a staff member’s profile and assignments, how roles are derived (general teacher, class teacher, subject teacher), and how permissions are enforced both at the UI layer and at the network layer. It also documents the permission calculation logic, class/subject assignment mapping, dynamic access control, and practical examples for custom checks, conditional UI rendering, and protected routes.
+This document explains the role-based permissions system used by the staff portal. It focuses on how scope is resolved from a staff member's profile and assignments, how roles are derived (general teacher, class teacher, subject teacher), and how permissions are enforced both at the UI layer and at the network layer. The system now includes enhanced support for non-academic staff with appropriate UI messaging and access control based on department classification.
 
 The system is intentionally layered:
-- Scope resolution builds a normalized view of what a staff member may access.
-- The shell exposes that scope through React context.
-- UI wrappers limit selectors to allowed values.
+- Scope resolution builds a normalized view of what a staff member may access, including department-based restrictions.
+- The shell exposes that scope through React context with navigation filtering.
+- UI wrappers limit selectors to allowed values and display appropriate messaging.
 - A defensive write guard blocks unauthorized writes before they leave the browser.
 
 ## Project Structure
@@ -66,18 +74,8 @@ Subj -.-> Pages
 
 **Diagram sources**
 - [StaffShell.jsx:39-55](file://src/components/StaffShell.jsx#L39-L55)
-- [ScopeGate.jsx:1-13](file://src/components/ScopeGate.jsx#L1-L13)
-- [scope.js:1-67](file://src/utils/scope.js#L1-L67)
-- [writeGuard.js:1-10](file://src/utils/writeGuard.js#L1-L10)
-- [authUtils.js:1-11](file://src/utils/authUtils.js#L1-L11)
-- [subjectUtils.js:1-34](file://src/utils/subjectUtils.js#L1-L34)
-- [announcements page.jsx:1-7](file://app/(staff)/announcements/page.jsx#L1-L7)
-- [cbt_questions page.jsx:1-15](file://app/(staff)/cbt_questions/page.jsx#L1-L15)
-
-**Section sources**
-- [StaffShell.jsx:39-55](file://src/components/StaffShell.jsx#L39-L55)
-- [ScopeGate.jsx:1-13](file://src/components/ScopeGate.jsx#L1-L13)
-- [scope.js:1-67](file://src/utils/scope.js#L1-L67)
+- [ScopeGate.jsx:1-109](file://src/components/ScopeGate.jsx#L1-L109)
+- [scope.js:1-161](file://src/utils/scope.js#L1-L161)
 - [writeGuard.js:1-10](file://src/utils/writeGuard.js#L1-L10)
 - [authUtils.js:1-11](file://src/utils/authUtils.js#L1-L11)
 - [subjectUtils.js:1-34](file://src/utils/subjectUtils.js#L1-L34)
@@ -87,32 +85,32 @@ Subj -.-> Pages
 ## Core Components
 The permissions system is built around these core pieces:
 
-- **Scope resolver**: Loads staff data and current academic session, then computes classes, subjects, and helper predicates.
-- **Write guard installer**: Patches Supabase client methods to enforce scope before any write leaves the browser.
-- **Shell context provider**: Resolves scope once per login and exposes it to all pages.
-- **Scope gate wrapper**: Hides or disables out-of-scope selectors in copied admin pages.
+- **Scope resolver**: Loads staff data and current academic session, then computes classes, subjects, helper predicates, and department-based access flags.
+- **Write guard installer**: Patches Supabase client methods to enforce scope before any write leaves the browser, including non-academic staff restrictions.
+- **Shell context provider**: Resolves scope once per login and exposes it to all pages with navigation filtering based on academic status.
+- **Scope gate wrapper**: Hides or disables out-of-scope selectors in copied admin pages and displays appropriate messaging for non-academic staff.
 - **Role helpers**: Provide higher-level role checks such as admin, teacher, secretary, developer, and attendance-related permissions.
 - **Subject utilities**: Normalize and map subjects across the application.
 
 Key responsibilities:
-- `fetchStaffScope` computes the effective scope for a logged-in email.
-- `guardWrite` enforces table-specific rules based on class and subject assignments.
+- `fetchStaffScope` computes the effective scope for a logged-in email, including `isAcademic` flag based on department.
+- `guardWrite` enforces table-specific rules based on class and subject assignments, with additional non-academic staff restrictions.
 - `installWriteGuard` patches Supabase insert/update/upsert calls.
 - `StaffShell` provides `StaffContext` with scope and navigation filtering.
-- `ScopeGate` prunes selector options to match the active scope.
+- `ScopeGate` prunes selector options to match the active scope and displays appropriate UI messaging.
 - `authUtils` provides role predicates for non-teaching features.
 - `subjectUtils` standardizes subject names and mappings.
 
 **Section sources**
-- [scope.js:13-67](file://src/utils/scope.js#L13-L67)
+- [scope.js:13-85](file://src/utils/scope.js#L13-L85)
 - [writeGuard.js:15-49](file://src/utils/writeGuard.js#L15-L49)
 - [StaffShell.jsx:57-100](file://src/components/StaffShell.jsx#L57-L100)
-- [ScopeGate.jsx:14-67](file://src/components/ScopeGate.jsx#L14-L67)
+- [ScopeGate.jsx:14-109](file://src/components/ScopeGate.jsx#L14-L109)
 - [authUtils.js:15-56](file://src/utils/authUtils.js#L15-L56)
 - [subjectUtils.js:103-185](file://src/utils/subjectUtils.js#L103-L185)
 
 ## Architecture Overview
-The permissions architecture follows a layered approach:
+The permissions architecture follows a layered approach with enhanced department-based access control:
 
 ```mermaid
 sequenceDiagram
@@ -130,31 +128,35 @@ Shell->>Scope : fetchStaffScope(email)
 Scope->>DB : Read jmis_staff
 Scope->>DB : Read jmis_settings.session
 Scope->>DB : Read jmis_staff_assignments
-DB-->>Scope : Staff + assignments
-Scope-->>Shell : Scope object
+DB-->>Scope : Staff + assignments + department
+Scope-->>Shell : Scope object with isAcademic flag
 Shell->>Guard : installWriteGuard()
 Shell-->>Route : Context { scope }
 Route->>Gate : Wrap sensitive page
+Gate->>Gate : Check academic status and display messaging
 Gate->>Gate : Prune selectors by scope
 User->>Gate : Submit form
 Gate->>DB : Supabase insert/update/upsert
 DB->>Guard : Patched method
 Guard->>Scope : guardWrite(scope, table, rows)
-Scope-->>Guard : Allow or deny
+Scope-->>Guard : Allow or deny (including non-academic check)
 Guard-->>DB : Send or block request
 ```
 
 **Diagram sources**
 - [StaffShell.jsx:64-100](file://src/components/StaffShell.jsx#L64-L100)
-- [scope.js:13-67](file://src/utils/scope.js#L13-L67)
+- [scope.js:13-85](file://src/utils/scope.js#L13-L85)
 - [writeGuard.js:19-49](file://src/utils/writeGuard.js#L19-L49)
-- [ScopeGate.jsx:18-67](file://src/components/ScopeGate.jsx#L18-L67)
+- [ScopeGate.jsx:18-109](file://src/components/ScopeGate.jsx#L18-L109)
 
 ## Detailed Component Analysis
 
-### Scope Resolution and Role Derivation
-The scope resolver loads the staff record and their assignments for the current academic session. It derives three conceptual roles:
+### Enhanced Scope Resolution and Department-Based Access Control
+The scope resolver loads the staff record and their assignments for the current academic session. It now includes department-based access control through the `isAcademic` flag, which determines whether a staff member belongs to an academic department or a non-academic department.
 
+The resolver derives three conceptual roles plus department classification:
+
+- **Non-academic staff**: Members of non-academic departments (minders, assistants, security, cleaners) who cannot access academic features regardless of assignments.
 - **General staff**: No assignments; limited to profile and announcements.
 - **Class teacher**: Full access to one or more classes, including all subjects, students, results, and related tools.
 - **Subject teacher**: Access only to specific class/subject pairs.
@@ -164,6 +166,7 @@ The resolver returns:
 - Lists of classes where the user is a class teacher.
 - List of class/subject pairs for subject teaching.
 - All classes associated with the user.
+- `isAcademic` flag based on department classification.
 - Helper functions:
   - `isClassTeacherOf(class)`
   - `subjectsOf(class)` returning null for full access or a list of subjects
@@ -180,27 +183,30 @@ HasStaff --> |Yes| LoadSession["Read current session"]
 LoadSession --> LoadAssignments["Read jmis_staff_assignments"]
 LoadAssignments --> FilterBySession["Filter legacy or matching session"]
 FilterBySession --> ComputeRoles["Compute classTeacherClasses, subjectPairs, allClasses"]
-ComputeRoles --> BuildHelpers["Build isClassTeacherOf, subjectsOf, mayTeach"]
-BuildHelpers --> ReturnScope["Return scope object"]
+ComputeRoles --> CheckDepartment["Check department for isAcademic flag"]
+CheckDepartment --> BuildHelpers["Build isClassTeacherOf, subjectsOf, mayTeach"]
+BuildHelpers --> ReturnScope["Return scope object with isAcademic"]
 ```
 
 **Diagram sources**
-- [scope.js:13-67](file://src/utils/scope.js#L13-L67)
+- [scope.js:13-85](file://src/utils/scope.js#L13-L85)
 
 **Section sources**
-- [scope.js:13-67](file://src/utils/scope.js#L13-L67)
+- [scope.js:13-85](file://src/utils/scope.js#L13-L85)
 
-### Permission Calculation Logic
-Permission decisions are made using the computed scope:
+### Enhanced Permission Calculation Logic
+Permission decisions are now made using the computed scope with additional department-based restrictions:
 
+- Non-academic staff cannot access any academic features, regardless of assignments.
 - Class teachers can access all subjects within their assigned classes.
 - Subject teachers can access only their assigned subject(s) within their assigned class(es).
 - General staff cannot perform teaching operations; they see restricted UI and cannot upload results or create CBT sessions.
 
-The `guardWrite` function enforces table-specific rules:
+The `guardWrite` function enforces table-specific rules with enhanced non-academic staff protection:
+- First checks if user is non-academic and attempting to access academic tables.
 - Results: Must belong to an assigned class.
 - CBT tables: Must match an allowed class/subject pair.
-- Announcements: Target must be “all staff” or an assigned class; author must match the signed-in user.
+- Announcements: Target must be "all staff" or an assigned class; author must match the signed-in user.
 - Notes, assignments, lesson plans, scheme of work: Must target an allowed class/subject pair.
 - Participation and student reviews: Must match an allowed class/subject pair.
 - Attendance: Only class teachers may take attendance for a class.
@@ -209,7 +215,11 @@ The `guardWrite` function enforces table-specific rules:
 flowchart TD
 Enter(["guardWrite(scope, table, rows)"]) --> CheckGeneral{"General staff?"}
 CheckGeneral --> |Yes| DenyGeneral["Deny — no class assignment"]
-CheckGeneral --> |No| Normalize["Normalize class/subject strings"]
+CheckGeneral --> |No| CheckAcademic{"Non-academic staff?"}
+CheckAcademic --> |Yes| CheckTable{"Academic table?"}
+CheckTable --> |Yes| DenyAcademic["Deny — non-academic cannot access academic features"]
+CheckTable --> |No| Normalize["Normalize class/subject strings"]
+CheckAcademic --> |No| Normalize
 Normalize --> TableSwitch{"Table type"}
 TableSwitch --> |Results| CheckResultClass["Check row class is assigned"]
 TableSwitch --> |CBT| CheckCBTPair["Check class/subject pair"]
@@ -240,17 +250,116 @@ AllowDefault --> Pass
 ```
 
 **Diagram sources**
-- [scope.js:81-134](file://src/utils/scope.js#L81-L134)
+- [scope.js:99-156](file://src/utils/scope.js#L99-L156)
 
 **Section sources**
-- [scope.js:81-134](file://src/utils/scope.js#L81-L134)
+- [scope.js:99-156](file://src/utils/scope.js#L99-L156)
 
-### Class/Subject Assignment Mapping
+### Enhanced UI-Level Selector Pruning with ScopeGate
+`ScopeGate` has been enhanced to handle non-academic staff restrictions with appropriate UI messaging. It wraps sensitive pages (such as results and CBT questions) to hide or disable selector options outside the user's scope while displaying contextual messages.
+
+Enhanced behavior:
+- If the user is non-academic, show a restricted message explaining that results and CBT tools are not available due to department classification.
+- If the user is general staff, show a restricted message explaining that no class or subject assignment exists yet.
+- Otherwise, prune `<select>` and `<datalist>` entries based on allowed classes and subject pairs.
+- Use normalization to handle inconsistent naming.
+- Display a scoped access note listing allowed classes and subjects.
+
+```mermaid
+flowchart TD
+Init(["ScopeGate mount"]) --> HasScope{"Scope available?"}
+HasScope --> |No| NullRender["Render nothing"]
+HasScope --> |Yes| CheckAcademic{"Non-academic staff?"}
+CheckAcademic --> |Yes| ShowNonAcademic["Show non-academic restricted message"]
+CheckAcademic --> |No| IsGeneral{"General staff?"}
+IsGeneral --> |Yes| ShowGeneral["Show general staff restricted message"]
+IsGeneral --> |No| BuildSets["Build allowed classes, pair keys, class teacher set"]
+BuildSets --> PruneSelects["Prune select/datalist options"]
+PruneSelects --> ObserveChanges["Observe DOM mutations"]
+ObserveChanges --> RenderChildren["Render children with scope note"]
+```
+
+**Diagram sources**
+- [ScopeGate.jsx:14-109](file://src/components/ScopeGate.jsx#L14-L109)
+
+**Section sources**
+- [ScopeGate.jsx:14-109](file://src/components/ScopeGate.jsx#L14-L109)
+
+### Enhanced Dynamic Access Control via Shell Context
+The shell resolves scope once per login and publishes it through React context. Navigation items are filtered based on whether the user has teaching privileges or class teacher privileges, with additional consideration for academic status.
+
+Enhanced filtering logic:
+- Teaching privilege is true when the user has any assignment AND is academic.
+- Class teacher privilege is true when the user has at least one class teacher assignment or any class assignment AND is academic.
+- Non-academic staff are excluded from teaching-related navigation items.
+- Suspended or blocked accounts are handled explicitly.
+
+```mermaid
+sequenceDiagram
+participant Shell as "StaffShell"
+participant Scope as "scope.js"
+participant Guard as "writeGuard.js"
+participant UI as "Pages"
+Shell->>Scope : fetchStaffScope(email)
+Scope-->>Shell : scope with isAcademic flag
+Shell->>Guard : setActiveScope(scope)
+Shell->>Guard : installWriteGuard()
+Shell-->>UI : Provider value { scope, signOut, reload }
+UI->>UI : Filter nav by need="teaching"/"classTeacher" considering academic status
+```
+
+**Diagram sources**
+- [StaffShell.jsx:64-100](file://src/components/StaffShell.jsx#L64-L100)
+- [StaffShell.jsx:173-182](file://src/components/StaffShell.jsx#L173-L182)
+- [writeGuard.js:15-17](file://src/utils/writeGuard.js#L15-L17)
+
+**Section sources**
+- [StaffShell.jsx:57-100](file://src/components/StaffShell.jsx#L57-L100)
+- [StaffShell.jsx:173-182](file://src/components/StaffShell.jsx#L173-L182)
+
+### Network-Level Write Protection
+The write guard installs a patch over Supabase's `insert`, `update`, and `upsert` methods. Before sending a request, it calls `guardWrite` with the active scope, table URL, and payload. If denied, it returns a PostgREST-shaped error so existing error handling continues to work.
+
+Enhanced protection includes:
+- Non-academic staff restriction check for academic tables.
+- Table-specific validation rules.
+- Consistent error messaging for different types of violations.
+
+```mermaid
+sequenceDiagram
+participant Page as "Page"
+participant Supa as "Supabase Client"
+participant WG as "writeGuard.js"
+participant Scope as "scope.js"
+Page->>Supa : insert/update/upsert(rows)
+Supa->>WG : Patched method
+WG->>Scope : guardWrite(activeScope, url, rows)
+Scope-->>WG : { ok, reason } (including non-academic check)
+alt Allowed
+WG-->>Supa : Continue original chain
+else Denied
+WG-->>Supa : Resolve with error shape
+end
+```
+
+**Diagram sources**
+- [writeGuard.js:19-49](file://src/utils/writeGuard.js#L19-L49)
+- [scope.js:99-156](file://src/utils/scope.js#L99-L156)
+
+**Section sources**
+- [writeGuard.js:19-49](file://src/utils/writeGuard.js#L19-L49)
+
+### Enhanced Class/Subject Assignment Mapping
 The assignment mapping is derived from `jmis_staff_assignments`:
 - Rows with `assignment_type = "class_teacher"` grant full access to the listed class.
 - Rows with `assignment_type = "subject_teacher"` grant access to a specific subject within a specific class.
 - Legacy rows without an academic session remain valid if no current session is set.
 - Current session filtering ensures only relevant assignments apply.
+
+Additionally, the system now considers the staff member's department to determine academic access:
+- Non-academic departments are identified by the `department` field in the staff record.
+- The `isAcademic` flag is set to false for non-academic departments.
+- Academic access is required for all teaching-related features.
 
 Normalization functions remove spaces and punctuation to compare class and subject names consistently across different schema formats.
 
@@ -293,92 +402,6 @@ STAFF ||--o{ ASSIGNMENT : "has"
 - [scope.js:31-47](file://src/utils/scope.js#L31-L47)
 - [scope.js:72-77](file://src/utils/scope.js#L72-L77)
 
-### Dynamic Access Control via Shell Context
-The shell resolves scope once per login and publishes it through React context. Navigation items are filtered based on whether the user has teaching privileges or class teacher privileges.
-
-- Teaching privilege is true when the user has any assignment.
-- Class teacher privilege is true when the user has at least one class teacher assignment or any class assignment.
-- Suspended or blocked accounts are handled explicitly.
-
-```mermaid
-sequenceDiagram
-participant Shell as "StaffShell"
-participant Scope as "scope.js"
-participant Guard as "writeGuard.js"
-participant UI as "Pages"
-Shell->>Scope : fetchStaffScope(email)
-Scope-->>Shell : scope
-Shell->>Guard : setActiveScope(scope)
-Shell->>Guard : installWriteGuard()
-Shell-->>UI : Provider value { scope, signOut, reload }
-UI->>UI : Filter nav by need="teaching"/"classTeacher"
-```
-
-**Diagram sources**
-- [StaffShell.jsx:64-100](file://src/components/StaffShell.jsx#L64-L100)
-- [StaffShell.jsx:173-179](file://src/components/StaffShell.jsx#L173-L179)
-- [writeGuard.js:15-17](file://src/utils/writeGuard.js#L15-L17)
-
-**Section sources**
-- [StaffShell.jsx:57-100](file://src/components/StaffShell.jsx#L57-L100)
-- [StaffShell.jsx:173-179](file://src/components/StaffShell.jsx#L173-L179)
-
-### UI-Level Selector Pruning with ScopeGate
-`ScopeGate` wraps sensitive pages (such as results and CBT questions) to hide or disable selector options outside the user’s scope. It does not alter the underlying page logic; it only prevents users from selecting invalid combinations.
-
-Behavior:
-- If the user is general staff, show a restricted message.
-- Otherwise, prune `<select>` and `<datalist>` entries based on allowed classes and subject pairs.
-- Use normalization to handle inconsistent naming.
-- Display a scoped access note listing allowed classes and subjects.
-
-```mermaid
-flowchart TD
-Init(["ScopeGate mount"]) --> HasScope{"Scope available?"}
-HasScope --> |No| NullRender["Render nothing"]
-HasScope --> |Yes| IsGeneral{"General staff?"}
-IsGeneral --> |Yes| ShowRestricted["Show restricted message"]
-IsGeneral --> |No| BuildSets["Build allowed classes, pair keys, class teacher set"]
-BuildSets --> PruneSelects["Prune select/datalist options"]
-PruneSelects --> ObserveChanges["Observe DOM mutations"]
-ObserveChanges --> RenderChildren["Render children with scope note"]
-```
-
-**Diagram sources**
-- [ScopeGate.jsx:14-67](file://src/components/ScopeGate.jsx#L14-L67)
-- [ScopeGate.jsx:71-94](file://src/components/ScopeGate.jsx#L71-L94)
-
-**Section sources**
-- [ScopeGate.jsx:14-67](file://src/components/ScopeGate.jsx#L14-L67)
-- [ScopeGate.jsx:71-94](file://src/components/ScopeGate.jsx#L71-L94)
-
-### Network-Level Write Protection
-The write guard installs a patch over Supabase’s `insert`, `update`, and `upsert` methods. Before sending a request, it calls `guardWrite` with the active scope, table URL, and payload. If denied, it returns a PostgREST-shaped error so existing error handling continues to work.
-
-```mermaid
-sequenceDiagram
-participant Page as "Page"
-participant Supa as "Supabase Client"
-participant WG as "writeGuard.js"
-participant Scope as "scope.js"
-Page->>Supa : insert/update/upsert(rows)
-Supa->>WG : Patched method
-WG->>Scope : guardWrite(activeScope, url, rows)
-Scope-->>WG : { ok, reason }
-alt Allowed
-WG-->>Supa : Continue original chain
-else Denied
-WG-->>Supa : Resolve with error shape
-end
-```
-
-**Diagram sources**
-- [writeGuard.js:19-49](file://src/utils/writeGuard.js#L19-L49)
-- [scope.js:81-134](file://src/utils/scope.js#L81-L134)
-
-**Section sources**
-- [writeGuard.js:19-49](file://src/utils/writeGuard.js#L19-L49)
-
 ### Role Helpers and Non-Teaching Features
 For features unrelated to class/subject scope, `authUtils` provides role checks:
 - Admin, teacher, secretary, developer roles.
@@ -405,7 +428,7 @@ While not directly part of the permission engine, these utilities support consis
 - [subjectUtils.js:190-392](file://src/utils/subjectUtils.js#L190-L392)
 
 ### Example: Protected Route Implementation
-A protected route wraps the underlying page component with `ScopeGate`. This ensures selectors are limited to the user’s scope while leaving the page logic unchanged.
+A protected route wraps the underlying page component with `ScopeGate`. This ensures selectors are limited to the user's scope while leaving the page logic unchanged.
 
 Example pattern:
 - Import the page component.
@@ -417,6 +440,7 @@ Example pattern:
 
 ### Example: Conditional UI Rendering Based on Roles
 Pages can read `scope` from `StaffContext` and render differently depending on role:
+- Non-academic staff: Show restricted messaging about department classification.
 - General staff: Show empty state or restricted message.
 - Class teacher: Show cards for each class with full access indicators.
 - Subject teacher: Show cards for each class/subject pair with limited access indicators.
@@ -430,6 +454,7 @@ The `MyClasses` component demonstrates this pattern by rendering class cards and
 Pages can use scope helpers to validate actions before submitting:
 - Use `mayTeach(class, subject)` to check if a user may operate on a given class/subject pair.
 - Use `isClassTeacherOf(class)` to restrict attendance or class-only features.
+- Check `isAcademic` flag to verify department-based access.
 - Combine with toast notifications to inform users when an action is outside their scope.
 
 Examples in the codebase include validation in participation, reviews, lesson plans, and attendance pages.
@@ -438,11 +463,11 @@ Examples in the codebase include validation in participation, reviews, lesson pl
 - [scope.js:57-66](file://src/utils/scope.js#L57-L66)
 
 ## Dependency Analysis
-The permissions system has clear dependencies:
+The permissions system has clear dependencies with enhanced department-based access control:
 
 - `StaffShell` depends on `scope.js` for scope resolution and `writeGuard.js` for network protection.
-- `ScopeGate` depends on `scope.js` for normalization and scope data.
-- `writeGuard.js` depends on `scope.js` for `guardWrite`.
+- `ScopeGate` depends on `scope.js` for normalization, scope data, and academic status checking.
+- `writeGuard.js` depends on `scope.js` for `guardWrite` with enhanced non-academic staff protection.
 - Pages depend on `StaffContext` for scope and may use `authUtils` for role checks.
 - Subject utilities are used across pages for consistent subject handling.
 
@@ -476,34 +501,36 @@ Pages --> Subj["subjectUtils.js"]
 - Normalization helpers avoid expensive string comparisons by precomputing sets for allowed classes and pairs in `ScopeGate`.
 - The write guard patches Supabase methods once and avoids redundant checks by caching the active scope.
 - Academic session filtering reduces assignment payloads to relevant rows.
+- Department-based access control is evaluated once during scope resolution.
 
 Recommendations:
 - Keep scope resolution centralized in the shell.
 - Avoid re-fetching scope in individual pages unless necessary.
 - Use normalization helpers consistently to prevent mismatched comparisons.
 - Prefer helper functions like `mayTeach` and `isClassTeacherOf` for readable and maintainable checks.
-
-[No sources needed since this section provides general guidance]
+- Leverage the `isAcademic` flag for efficient department-based access control.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
 
 - **No staff record found**: Occurs when the logged-in email has no matching staff row. The shell signs the user out and shows an error.
 - **Account blocked or suspended**: The shell displays appropriate messages and restricts access.
+- **Non-academic staff cannot access academic features**: Verify the staff member's department classification and ensure they are not marked as non-academic if they need academic access.
 - **Selectors show unexpected options**: Ensure normalization helpers are used and that class/subject names match schema conventions.
-- **Writes blocked unexpectedly**: Verify the user’s assignments and that the target table matches expected fields (e.g., `studentClass` vs `class`).
-- **Announcements fail validation**: Confirm the audience is either “all_staff” or a class the user teaches, and that the author matches the signed-in user.
+- **Writes blocked unexpectedly**: Verify the user's assignments, academic status, and that the target table matches expected fields (e.g., `studentClass` vs `class`).
+- **Announcements fail validation**: Confirm the audience is either "all_staff" or a class the user teaches, and that the author matches the signed-in user.
 
 Useful checks:
-- Inspect the scope object in the shell context to verify `isGeneral`, `classTeacherClasses`, `subjectPairs`, and `allClasses`.
+- Inspect the scope object in the shell context to verify `isGeneral`, `isAcademic`, `classTeacherClasses`, `subjectPairs`, and `allClasses`.
 - Review `guardWrite` reasons for denied operations.
 - Confirm academic session settings align with assignment records.
+- Verify staff department classification for proper academic access control.
 
 **Section sources**
 - [StaffShell.jsx:72-90](file://src/components/StaffShell.jsx#L72-L90)
-- [scope.js:81-134](file://src/utils/scope.js#L81-L134)
+- [scope.js:99-156](file://src/utils/scope.js#L99-L156)
 
 ## Conclusion
-The role-based permissions system combines scope resolution, UI-level selector pruning, and network-level write protection to enforce precise access control. It distinguishes between general staff, class teachers, and subject teachers, deriving permissions from staff profiles and assignments for the current academic session. The shell centralizes scope resolution and context distribution, while `ScopeGate` and `writeGuard` provide layered enforcement. Role helpers and subject utilities support broader feature access and consistent data handling. By following the patterns documented here, new features can integrate safely with the existing permissions model.
+The role-based permissions system combines scope resolution, UI-level selector pruning, and network-level write protection to enforce precise access control. It distinguishes between non-academic staff, general staff, class teachers, and subject teachers, deriving permissions from staff profiles and assignments for the current academic session. The enhanced system now includes robust department-based access control with appropriate UI messaging and comprehensive protection against unauthorized access to academic features.
 
-[No sources needed since this section summarizes without analyzing specific files]
+The shell centralizes scope resolution and context distribution, while `ScopeGate` and `writeGuard` provide layered enforcement. The new non-academic staff restrictions ensure that staff members from non-academic departments cannot access academic features, even if they have class assignments. Role helpers and subject utilities support broader feature access and consistent data handling. By following the patterns documented here, new features can integrate safely with the existing permissions model while respecting department-based access controls.

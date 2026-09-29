@@ -1,1 +1,0 @@
-Root of the JMI School staff portal, a Next.js 16 / React 19 app that wires Supabase auth, Bootstrap UI, charting, QR scanning, and Excel import around the App Router page tree.

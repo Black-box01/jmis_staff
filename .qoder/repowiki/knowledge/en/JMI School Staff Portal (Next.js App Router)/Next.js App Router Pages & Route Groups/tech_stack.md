@@ -1,1 +1,0 @@
-Next.js App Router with route groups; Supabase Auth for session gating; Bootstrap CSS and React-Toastify loaded at the root layout.
