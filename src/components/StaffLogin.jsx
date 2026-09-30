@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import { supabase } from "../supabaseClient.js";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -14,6 +15,7 @@ import "../styles/StaffShell.css";
 // can later replace their provisional email on the Profile page without losing
 // their familiar name login.
 export default function StaffLogin() {
+  const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -48,7 +50,10 @@ export default function StaffLogin() {
       if (!email.includes("@")) email = await resolveNameToEmail(email);
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
-      // successful sign-in -> layout redirects to /home automatically
+      // The /login route is NOT inside the StaffShell layout, so nothing else
+      // redirects after auth — navigate explicitly to the dashboard here.
+      toast.success("Signed in");
+      router.replace("/home");
     } catch (err) {
       toast.error(err.message || "Invalid email or password");
     } finally {
