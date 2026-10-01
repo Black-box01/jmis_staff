@@ -173,7 +173,7 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
       <div className="ap-head">
         <div>
           <h1 className="ap-title"><span className="ap-title-ic"><RiMessage2Line /></span>Messages</h1>
-          <p className="ap-sub">Secure chat between parents and the school.</p>
+          <p className="ap-sub">Secure chat between you, parents and the school office.</p>
         </div>
         <div className="ap-actions"><button className="ap-btn primary" onClick={pickContact}><RiAddLine /> New chat</button></div>
       </div>
@@ -191,7 +191,7 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
           <div className="chat-convlist">
             {visibleConvs.length === 0 ? (
               <div style={{ padding: 16, color: "var(--text-secondary,#9ca3af)", fontSize: ".85rem", textAlign: "center" }}>
-                No chats yet. Use <b>New chat</b> to message the school office or your teacher.
+                No chats yet. Use <b>New chat</b> to message a parent, or the school office will reach you here.
               </div>
             ) : visibleConvs.map((c) => {
               const p = getPeer(c);
@@ -227,7 +227,7 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
               <div className="chat-scroll" ref={scrollRef}>
                 {loadingMsgs && <div style={{ textAlign: "center", color: "#9ca3af", fontSize: ".82rem" }}>Loading…</div>}
                 {msgs.map((m, i) => {
-                  const own = m.sender_side === me.side;
+                  const own = m.sender_key ? m.sender_key === me.key : m.sender_side === me.side;
                   const prevDay = i > 0 ? dayLabel(msgs[i - 1].created_at) : null;
                   const showDay = i === 0 || prevDay !== dayLabel(m.created_at);
                   const quoted = m.reply_to_id ? byId[m.reply_to_id] : null;

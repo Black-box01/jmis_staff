@@ -56,7 +56,11 @@ export async function openConversation(c) {
 export async function listConversations(filter) {
   let q = supabase.from("jmis_chat_conversations").select("*");
   if (filter?.studentId) q = q.eq("student_id", String(filter.studentId));
-  if (filter?.teacherStaffId) q = q.eq("school_type", "teacher").eq("teacher_staff_id", String(filter.teacherStaffId));
+  // A staff member sees every thread addressed to them: parent<->teacher
+  // (school_type 'teacher') AND office<->staff from the admin dashboard
+  // (school_type 'admin'). Both carry teacher_staff_id = this staff id; general
+  // parent<->office threads have a NULL teacher_staff_id and stay hidden.
+  if (filter?.teacherStaffId) q = q.eq("teacher_staff_id", String(filter.teacherStaffId));
   if (filter?.adminAll) q = q; // admin sees every thread
   const { data, error } = await q.order("updated_at", { ascending: false }).limit(200);
   if (error) throw error;

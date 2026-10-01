@@ -32,7 +32,13 @@ export default function StaffChat() {
     }));
   };
 
-  const getPeer = (conv) => ({ title: conv.student_name || "Parent", subtitle: conv.student_class || "" });
+  // In a parent<->teacher thread the peer is the parent (student_name/class).
+  // In an office<->staff thread (started from the admin dashboard) the staff is
+  // stored in student_name, so the peer the teacher sees is the school office.
+  const getPeer = (conv) =>
+    conv.school_type === "admin"
+      ? { title: conv.school_label || "School Admin/Office", subtitle: "School office" }
+      : { title: conv.student_name || "Parent", subtitle: conv.student_class || "" };
 
   if (!staff) return null;
   return <Chat me={me} listFilter={listFilter} loadContacts={loadContacts} getPeer={getPeer} placeholder="Message the parent…" />;
