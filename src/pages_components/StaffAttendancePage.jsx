@@ -9,20 +9,27 @@ import { toast } from "react-toastify";
 import { RiTimeLine, RiSearchLine, RiRefreshLine, RiSaveLine } from "react-icons/ri";
 import "../styles/AdminPages.css";
 
-// Class attendance register for the teacher's own class(es): mark each pupil
-// present / absent / late for a day. Gate sign-in/out (QR) stays with the
-// admin dashboard & mobile app — this is the classroom register.
-// Needs the status/recorded_by columns from platform_attendance_status.sql.
+// Class attendance register. A staff member may VIEW the register of any class
+// in their assignment (class-teacher or subject-teacher classes) — req 9 wants
+// teachers to see all attendance of their students — but may only TAKE/SAVE it
+// for the class(es) they are the class teacher of (enforced here and in
+// guardWrite). Gate sign-in/out (QR) stays with the admin dashboard & mobile
+// app — this is the classroom register. Needs the status/recorded_by columns
+// from platform_attendance_status.sql.
 export default function StaffAttendancePage() {
   const scope = useContext(StaffContext);
-  const myClasses = scope?.classTeacherClasses || [];
+  const myClasses = scope?.allClasses || [];           // readable classes (view)
+  const saveClasses = scope?.classTeacherClasses || []; // classes the staff may save for
   const [cls, setCls] = useState("");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [students, setStudents] = useState([]);
   const [marks, setMarks] = useState({}); // name -> 'present' | 'absent' | 'late'
+  const [history, setHistory] = useState({}); // name -> { present, absent, late } totals
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
+
+  const canSave = saveClasses.some((c) => normCls(c) === normCls(cls));
 
   useEffect(() => {
     if (!cls && myClasses.length) setCls(myClasses[0]);
@@ -30,18 +37,26 @@ export default function StaffAttendancePage() {
   }, [scope]);
 
   const load = () => {
-    if (!cls) { setStudents([]); setMarks({}); return; }
+    if (!cls) { setStudents([]); setMarks({}); setHistory({}); return; }
     setLoading(true);
     Promise.all([
       supabase.from("jmis_student").select("id, name, class"),
       supabase.from("jmis_attendance").select("student_name, status").eq("class", cls).eq("date", date),
+      supabase.from("jmis_attendance").select("student_name, status").eq("class", cls),
     ])
-      .then(([all, day]) => {
+      .then(([all, day, term]) => {
         if (all.error) throw all.error;
         setStudents((all.data || []).filter((s) => normCls(s.class) === normCls(cls)));
         const map = {};
         for (const r of day.data || []) map[r.student_name] = r.status || "present";
         setMarks(map);
+        // term totals per student (present/absent/late across every recorded day)
+        const hist = {};
+        for (const r of term.data || []) {
+          const h = (hist[r.student_name] ||= { present: 0, absent: 0, late: 0 });
+          if (h[r.status] !== undefined) h[r.status] += 1;
+        }
+        setHistory(hist);
       })
       .catch((e) => toast.error("Load failed: " + e.message))
       .finally(() => setLoading(false));
@@ -55,8 +70,8 @@ export default function StaffAttendancePage() {
   const save = async () => {
     const entries = Object.entries(marks);
     if (!entries.length) { toast.warn("Nothing to save — load the roster first."); return; }
-    if (!scope?.isClassTeacherOf?.(cls) && !myClasses.some((c) => normCls(c) === normCls(cls))) {
-      toast.error("You may only take attendance for your own class.");
+    if (!saveClasses.some((c) => normCls(c) === normCls(cls))) {
+      toast.error("You may only take attendance for a class you are the class teacher of.");
       return;
     }
     setSaving(true);
@@ -97,8 +112,8 @@ export default function StaffAttendancePage() {
       <div className="ap-card">
         <div className="ap-card-head"><RiTimeLine /> Attendance</div>
         <div className="ap-empty pad">
-          Classroom attendance is available to class teachers. Your own gate sign-in/out history
-          is on the dashboard — sign-in happens at the front desk QR scanner.
+          No classes are assigned to you yet. Once the administrator assigns you a class,
+          the register will appear here. Your own gate sign-in/out history is on the dashboard.
         </div>
       </div>
     );
@@ -109,15 +124,21 @@ export default function StaffAttendancePage() {
       <div className="ap-head">
         <div>
           <h1 className="ap-title"><span className="ap-title-ic"><RiTimeLine /></span>Class Attendance</h1>
-          <p className="ap-sub">Mark the register for your class. Re-saving the same day updates the records.</p>
+          <p className="ap-sub">View the register for any class you teach; mark &amp; save it for the class(es) you are class teacher of. Re-saving the same day updates the records.</p>
         </div>
         <div className="ap-actions">
           <span className="ap-pill blue">{stats.present} present · {stats.absent} absent · {stats.late} late</span>
-          <button className="ap-btn primary" onClick={save} disabled={saving || !students.length}>
+          <button className="ap-btn primary" onClick={save} disabled={saving || !students.length || !canSave} title={canSave ? "" : "Only the class teacher may save this register"}>
             <RiSaveLine /> {saving ? "Saving…" : "Save register"}
           </button>
         </div>
       </div>
+
+      {!canSave && (
+        <div className="ap-empty" style={{ padding: "8px 12px", marginBottom: 8, borderRadius: 8 }}>
+          Read-only: you teach this class but are not its class teacher, so you can view the register but not change it.
+        </div>
+      )}
 
       <div className="ap-toolbar">
         <select className="ap-input" value={cls} onChange={(e) => setCls(e.target.value)}>
@@ -138,26 +159,36 @@ export default function StaffAttendancePage() {
         ) : (
           <div className="ap-tablewrap">
             <table className="ap-table">
-              <thead><tr><th>#</th><th>Student</th><th style={{ width: 320 }}>Status</th></tr></thead>
+              <thead><tr><th>#</th><th>Student</th><th style={{ width: 320 }}>Today</th><th>Term history</th></tr></thead>
               <tbody>
                 {visible.length === 0 ? (
-                  <tr><td colSpan={3} className="ap-empty">No students in {cls} yet.</td></tr>
-                ) : visible.map((s, i) => (
+                  <tr><td colSpan={4} className="ap-empty">No students in {cls} yet.</td></tr>
+                ) : visible.map((s, i) => {
+                  const h = history[s.name] || { present: 0, absent: 0, late: 0 };
+                  return (
                   <tr key={s.id ?? `${s.name}-${i}`}>
                     <td>{i + 1}</td>
                     <td><b>{s.name}</b></td>
                     <td>
-                      {["present", "absent", "late"].map((v) => (
+                      {canSave ? (["present", "absent", "late"].map((v) => (
                         <button key={v} type="button"
                           className={"ap-btn sm" + (marks[s.name] === v ? " primary" : "")}
                           style={{ marginRight: 6, textTransform: "capitalize" }}
                           onClick={() => setMark(s.name, v)}>
                           {v}
                         </button>
-                      ))}
+                      ))) : (
+                        <span className="ap-muted" style={{ textTransform: "capitalize" }}>{marks[s.name] || "—"}</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className="ap-badge ok" style={{ marginRight: 4 }}>P {h.present}</span>
+                      <span className="ap-badge red" style={{ marginRight: 4 }}>A {h.absent}</span>
+                      <span className="ap-badge warn">L {h.late}</span>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

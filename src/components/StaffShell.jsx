@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { supabase } from "../supabaseClient.js";
 import { fetchStaffScope, signOutSupabase } from "../utils/scope.js";
 import { installWriteGuard, setActiveScope } from "../utils/writeGuard.js";
+import { getEffectiveTheme, toggleTheme } from "../utils/theme.js";
 import { ToastContainer, toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import {
@@ -16,6 +17,7 @@ import {
   RiQuestionAnswerLine,
   RiBookOpenLine,
   RiFileTextLine,
+  RiInboxLine,
   RiDraftLine,
   RiNodeTree,
   RiMedalLine,
@@ -27,6 +29,8 @@ import {
   RiShieldCrossLine,
   RiLockLine,
   RiMessage2Line,
+  RiSunLine,
+  RiMoonLine,
 } from "react-icons/ri";
 import "../styles/AdminPages.css";
 import "../styles/StaffShell.css";
@@ -39,18 +43,19 @@ export const useStaff = () => useContext(StaffContext);
 const NAV = [
   { href: "/home", label: "Dashboard", icon: RiDashboardLine },
   { href: "/classes", label: "My Classes", icon: RiSchoolLine },
-  { href: "/students", label: "Students", icon: RiGroupLine, need: "classTeacher" },
+  { href: "/students", label: "Students", icon: RiGroupLine, need: "teaching" },
   { href: "/results", label: "Results", icon: RiBarChartBoxLine, need: "teaching" },
   { href: "/cbt_questions", label: "CBT Questions", icon: RiQuestionAnswerLine, need: "teaching" },
-  { href: "/notes", label: "Notes", icon: RiBookOpenLine, need: "teaching" },
+  { href: "/notes", label: "E-Notes", icon: RiBookOpenLine, need: "teaching" },
   { href: "/assignments", label: "Assignments", icon: RiFileTextLine, need: "teaching" },
+  { href: "/submissions", label: "Submissions", icon: RiInboxLine, need: "teaching" },
   { href: "/lesson_plans", label: "Lesson Plans", icon: RiDraftLine, need: "teaching" },
   { href: "/scheme_of_work", label: "Scheme of Work", icon: RiNodeTree, need: "teaching" },
   { href: "/participation", label: "Participation", icon: RiMedalLine, need: "teaching" },
   { href: "/reviews", label: "Student Reviews", icon: RiChatNewLine, need: "teaching" },
   { href: "/announcements", label: "Announcements", icon: RiShieldCrossLine },
   { href: "/chat", label: "Messages", icon: RiMessage2Line },
-  { href: "/attendance", label: "Attendance", icon: RiTimeLine, need: "classTeacher" },
+  { href: "/attendance", label: "Class Attendance", icon: RiTimeLine, need: "teaching" },
   { href: "/profile", label: "My Profile", icon: RiUserLine },
 ];
 
@@ -58,8 +63,16 @@ export default function StaffShell({ children }) {
   const [state, setState] = useState({ phase: "checking" }); // checking | ready | blocked | suspended | nostaff | signedout
   const [scope, setScope] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [theme, setTheme] = useState("light");
   const pathname = usePathname();
   const router = useRouter();
+
+  // Reflect the current theme on the toggle icon (data-theme is set before
+  // paint by the pre-paint script in app/layout.jsx; we only read it here).
+  useEffect(() => {
+    setTheme(getEffectiveTheme());
+  }, []);
+  const onToggleTheme = () => setTheme(toggleTheme());
 
   const resolve = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -234,11 +247,20 @@ export default function StaffShell({ children }) {
                 {scope.session ? ` · ${scope.session}` : ""}
               </span>
             </div>
-            {process.env.NEXT_PUBLIC_WEBSITE_URL && (
-              <a className="ap-btn sm ghost" href={process.env.NEXT_PUBLIC_WEBSITE_URL} target="_blank" rel="noopener noreferrer">
-                School website ↗
-              </a>
-            )}
+            <div className="d-flex align-items-center gap-2">
+              <button
+                className="ap-btn sm ghost"
+                onClick={onToggleTheme}
+                title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              >
+                {theme === "dark" ? <RiSunLine /> : <RiMoonLine />} {theme === "dark" ? "Light" : "Dark"}
+              </button>
+              {process.env.NEXT_PUBLIC_WEBSITE_URL && (
+                <a className="ap-btn sm ghost" href={process.env.NEXT_PUBLIC_WEBSITE_URL} target="_blank" rel="noopener noreferrer">
+                  School website ↗
+                </a>
+              )}
+            </div>
           </header>
           <div className="staff-content">{children}</div>
         </main>

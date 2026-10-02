@@ -8,9 +8,9 @@ import { RiGroupLine, RiSearchLine, RiRefreshLine } from "react-icons/ri";
 import { toast } from "react-toastify";
 import "../styles/AdminPages.css";
 
-// Read-only student roster. Only classes where the staff member is the
-// class teacher are selectable — subject teachers reach student lists
-// through the scoped result/participation screens instead.
+// Read-only student roster. A staff member sees the roster of every class in
+// their assignment — class-teacher classes and classes where they teach a
+// subject (a subject teacher may be assigned several classes/subjects).
 export default function StaffStudents() {
   const scope = useContext(StaffContext);
   const [rows, setRows] = useState([]);
@@ -18,7 +18,7 @@ export default function StaffStudents() {
   const [search, setSearch] = useState("");
   const [cls, setCls] = useState("");
 
-  const myClasses = scope?.classTeacherClasses || [];
+  const myClasses = scope?.allClasses || [];
 
   useEffect(() => {
     if (!scope) return;
@@ -55,8 +55,8 @@ export default function StaffStudents() {
       <div className="ap-card">
         <div className="ap-card-head"><RiGroupLine /> Students</div>
         <div className="ap-empty pad">
-          Student lists are available to class teachers. You are assigned as a subject teacher —
-          open Results, Notes or Participation to work with students in your subjects.
+          No classes are assigned to you yet. Once the administrator assigns you a
+          class (as class teacher or for a subject), your student roster will appear here.
         </div>
       </div>
     );
@@ -67,7 +67,7 @@ export default function StaffStudents() {
       <div className="ap-head">
         <div>
           <h1 className="ap-title"><span className="ap-title-ic"><RiGroupLine /></span>Students</h1>
-          <p className="ap-sub">Roster for the class(es) you are class teacher for.</p>
+          <p className="ap-sub">Roster for the class(es) you are assigned to.</p>
         </div>
         <div className="ap-actions">
           <span className="ap-pill blue">{visible.length} student{visible.length === 1 ? "" : "s"}</span>

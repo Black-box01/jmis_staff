@@ -53,6 +53,24 @@ export async function fetchStaffScope(email, userId) {
     assignments = (data || []).filter((a) => !a.academic_session || !session || a.academic_session === session);
   } catch (_) {/* table may be empty/missing — general mode */}
 
+  // Legacy fallback: an admin may have assigned a class/subjects directly on the
+  // staff form (jmis_staff.class_assigned / .subjects) without creating
+  // jmis_staff_assignments rows. Surface that so the portal still reflects it.
+  if (assignments.length === 0) {
+    const legacyClass = String(staff.class_assigned || "").trim();
+    const legacySubjects = String(staff.subjects || "")
+      .split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+    if (legacyClass) {
+      assignments = [
+        { id: "legacy-ct", class: legacyClass, subject: null, assignment_type: "class_teacher", academic_session: session },
+        ...legacySubjects.map((sub, i) => ({
+          id: `legacy-sub-${i}`, class: legacyClass, subject: sub,
+          assignment_type: "subject_teacher", academic_session: session,
+        })),
+      ];
+    }
+  }
+
   const classTeacherClasses = [
     ...new Set(assignments.filter((a) => a.assignment_type === "class_teacher").map((a) => a.class)),
   ];
@@ -127,8 +145,9 @@ export function guardWrite(scope, table, rows) {
     } else if (t === "jmis_announcements") {
       const aud = String(row.audience || "");
       const cls = aud.startsWith("class:") ? aud.slice(6) : null;
-      if (aud !== "all_staff" && !(cls && mayClass(cls))) {
-        return { ok: false, reason: "Announcements may target all staff or one of your assigned classes only." };
+      // staff may post to all staff, all students, or one of their assigned classes
+      if (aud !== "all_staff" && aud !== "all_students" && !(cls && mayClass(cls))) {
+        return { ok: false, reason: "Announcements may target all staff, all students, or one of your assigned classes only." };
       }
       if (row.created_by && String(row.created_by).toLowerCase() !== email) {
         return { ok: false, reason: "Announcements must be created under your own account." };

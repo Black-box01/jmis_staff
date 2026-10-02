@@ -258,6 +258,13 @@ html[data-theme="dark"] .staff-topbar { background: #151a24; border-bottom-color
 html[data-theme="dark"] .staff-boot { background: #0f141d; color: #e5e7eb; }
 html[data-theme="dark"] .staff-login-card { background: #151a24; color: #e5e7eb; }
 
+/* ---------- dashboard activity panels (StaffHome) ---------- */
+
+.activity-panel { display: flex; flex-direction: column; }
+.activity-rows { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; margin-bottom: 8px; }
+.activity-row { font-size: 0.85rem; line-height: 1.35; }
+html[data-theme="dark"] .activity-row .ap-muted { color: #9aa4b2; }
+
 /* ---------- small shared utilities used across portal pages ---------- */
 
 .pad { padding: 14px 16px; }

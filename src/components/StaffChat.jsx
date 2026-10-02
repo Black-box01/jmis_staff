@@ -20,16 +20,30 @@ export default function StaffChat() {
   const listFilter = useMemo(() => ({ teacherStaffId: staff?.id }), [staff?.id]);
 
   const loadContacts = async () => {
-    if (!staff?.id || !classes.length) return [];
+    // Req 5: let the teacher start a thread to the Admin/Office. This uses the
+    // exact pair-key contract the admin Messages page already writes
+    // (student_id=`staff:<id>`, school_type='admin', teacher_staff_id=<staffId>)
+    // so openConversation converges on the single shared thread — no DDL, no
+    // admin-side change. Prepended so it is available even to staff with no class.
+    const officeContact = staff
+      ? [{
+          key: "office", kind: "office",
+          title: "School Admin / Office", subtitle: "Send a message to administration",
+          studentId: `staff:${staff.id}`, studentName: staff.name, studentClass: staff.designation || "Staff",
+          schoolType: "admin", teacherStaffId: staff.id, schoolLabel: "School Admin/Office",
+        }]
+      : [];
+    if (!staff?.id || !classes.length) return officeContact;
     const { data: students, error } = await supabase
       .from("jmis_student").select("id, name, class").in("class", classes).limit(500);
     if (error) throw error;
-    return (students || []).map((s) => ({
+    const studentContacts = (students || []).map((s) => ({
       key: `stu:${s.id}`, kind: "student",
       title: s.name, subtitle: s.class,
       studentId: s.id, studentName: s.name, studentClass: s.class,
       schoolType: "teacher", teacherStaffId: staff.id, schoolLabel: staff.name,
     }));
+    return [...officeContact, ...studentContacts];
   };
 
   // In a parent<->teacher thread the peer is the parent (student_name/class).

@@ -9,8 +9,9 @@ import { toast } from "react-toastify";
 import { RiMegaphoneLine, RiAddLine, RiDeleteBinLine, RiRefreshLine, RiPushpinLine } from "react-icons/ri";
 import "../styles/AdminPages.css";
 
-// Announcements: staff see posts for all-staff and for their own classes;
-// class teachers may post to their classes, everyone may post to all_staff.
+// Announcements: staff see posts for all-staff, all-students and for their own
+// classes. Any staff may post to all_staff or all_students; class/subject
+// teachers may also post to a class in their assignment.
 export default function AnnouncementsPage() {
   const scope = useContext(StaffContext);
   const [rows, setRows] = useState([]);
@@ -25,7 +26,7 @@ export default function AnnouncementsPage() {
   const load = () => {
     if (!scope) return;
     setLoading(true);
-    const auds = ["all_staff", ...myClasses.map((c) => `class:${c}`)];
+    const auds = ["all_staff", "all_students", ...myClasses.map((c) => `class:${c}`)];
     supabase
       .from("jmis_announcements")
       .select("id, title, body, audience, pinned, created_by, created_at")
@@ -44,7 +45,7 @@ export default function AnnouncementsPage() {
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scope]);
 
   const openNew = () => {
-    setForm({ title: "", body: "", audience: isClassTeacher ? `class:${myClasses[0] || ""}` : "all_staff", pinned: false });
+    setForm({ title: "", body: "", audience: isClassTeacher ? `class:${myClasses[0] || ""}` : "all_students", pinned: false });
     setShow(true);
   };
 
@@ -79,7 +80,7 @@ export default function AnnouncementsPage() {
       <div className="ap-head">
         <div>
           <h1 className="ap-title"><span className="ap-title-ic"><RiMegaphoneLine /></span>Announcements</h1>
-          <p className="ap-sub">Notices for all staff and for your classes{isClassTeacher ? " — as a class teacher you can post to your own class" : ""}.</p>
+          <p className="ap-sub">Notices for all students, all staff, and for your classes{isClassTeacher ? " — as a class teacher you can post to your own class" : ""}.</p>
         </div>
         <div className="ap-actions">
           <button className="ap-btn primary" onClick={openNew}><RiAddLine /> New announcement</button>
@@ -101,7 +102,7 @@ export default function AnnouncementsPage() {
               <div className="d-flex align-items-center gap-2 flex-wrap">
                 {a.pinned && <span className="ap-badge warn"><RiPushpinLine /> Pinned</span>}
                 <b>{a.title}</b>
-                <span className="ap-badge neutral">{a.audience === "all_staff" ? "All staff" : a.audience.replace("class:", "")}</span>
+                <span className="ap-badge neutral">{a.audience === "all_staff" ? "All staff" : a.audience === "all_students" ? "All students" : String(a.audience || "").replace("class:", "")}</span>
                 <span className="ap-muted ms-auto" style={{ fontSize: "0.75rem" }}>
                   {a.created_at ? new Date(a.created_at).toLocaleString() : ""}
                   {a.created_by ? ` · ${a.created_by}` : ""}
@@ -133,8 +134,9 @@ export default function AnnouncementsPage() {
             <div className="col-md-8">
               <label className="ap-label">Audience</label>
               <select className="ap-input" value={form.audience} onChange={(e) => setForm((f) => ({ ...f, audience: e.target.value }))}>
+                <option value="all_students">All students</option>
                 <option value="all_staff">All staff</option>
-                {(scope.classTeacherClasses || []).map((c) => (
+                {myClasses.map((c) => (
                   <option key={c} value={`class:${c}`}>{c} (my class)</option>
                 ))}
               </select>
