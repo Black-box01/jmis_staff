@@ -4,106 +4,113 @@ import React, { useContext, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
 import { normCls } from "../utils/scope.js";
-import { logAction } from "../api/auditLog.js";
 import { toast } from "react-toastify";
-import { RiTimeLine, RiSearchLine, RiRefreshLine, RiSaveLine } from "react-icons/ri";
+import { RiTimeLine, RiSearchLine, RiRefreshLine } from "react-icons/ri";
 import "../styles/AdminPages.css";
 
-// Class attendance register. A staff member may VIEW the register of any class
-// in their assignment (class-teacher or subject-teacher classes) — req 9 wants
-// teachers to see all attendance of their students — but may only TAKE/SAVE it
-// for the class(es) they are the class teacher of (enforced here and in
-// guardWrite). Gate sign-in/out (QR) stays with the admin dashboard & mobile
-// app — this is the classroom register. Needs the status/recorded_by columns
-// from platform_attendance_status.sql.
+// Read-only class attendance viewer.
+//
+// Attendance is captured school-wide by the admin portal / the mobile
+// attendance app (QR or manual sign-in). Every check-in writes ONE row to
+// jmis_attendance per pupil per day (with check_in_time / check_out_time and
+// the current session + term). Teachers here no longer TAKE attendance — they
+// simply VIEW those records for the classes they are assigned to and see each
+// pupil's attendance COUNT for the selected term, plus the daily log.
+//
+// A pupil's "days present" for a term = the number of jmis_attendance rows for
+// them in that term (matching how Result.jsx derives attendance). Days absent
+// are estimated from jmis_settings.schoolOpened when that figure is available.
+
+const TERMS = ["1st Term", "2nd Term", "3rd Term"];
+
+const fmtTime = (iso) =>
+  iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—";
+
+const fmtDay = (d) => {
+  if (!d) return "—";
+  const dt = new Date(`${d}T00:00:00`);
+  return Number.isNaN(dt.getTime()) ? d : dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+};
+
 export default function StaffAttendancePage() {
   const scope = useContext(StaffContext);
-  const myClasses = scope?.allClasses || [];           // readable classes (view)
-  const saveClasses = scope?.classTeacherClasses || []; // classes the staff may save for
+  const myClasses = scope?.allClasses || []; // every class this teacher may view
+
   const [cls, setCls] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [students, setStudents] = useState([]);
-  const [marks, setMarks] = useState({}); // name -> 'present' | 'absent' | 'late'
-  const [history, setHistory] = useState({}); // name -> { present, absent, late } totals
+  const [term, setTerm] = useState(scope?.term || "");
+  const [roster, setRoster] = useState([]);   // students enrolled in the class
+  const [records, setRecords] = useState([]); // jmis_attendance rows (class + term)
+  const [schoolDays, setSchoolDays] = useState(null); // schoolOpened days this term
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
+  const [expanded, setExpanded] = useState(""); // student_name whose daily log is open
 
-  const canSave = saveClasses.some((c) => normCls(c) === normCls(cls));
-
+  // Default to the first assigned class and the current term once scope resolves.
   useEffect(() => {
+    if (!scope) return;
     if (!cls && myClasses.length) setCls(myClasses[0]);
+    if (!term && scope.term) setTerm(scope.term);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
 
   const load = () => {
-    if (!cls) { setStudents([]); setMarks({}); setHistory({}); return; }
+    if (!cls) { setRoster([]); setRecords([]); return; }
     setLoading(true);
     Promise.all([
-      supabase.from("jmis_student").select("id, name, class"),
-      supabase.from("jmis_attendance").select("student_name, status").eq("class", cls).eq("date", date),
-      supabase.from("jmis_attendance").select("student_name, status").eq("class", cls),
+      supabase.from("jmis_student").select("id, name, class").eq("class", cls),
+      supabase.from("jmis_attendance").select("*").eq("class", cls).order("date", { ascending: false }),
+      supabase.from("jmis_settings").select("schoolOpened, term, session").limit(1),
     ])
-      .then(([all, day, term]) => {
-        if (all.error) throw all.error;
-        setStudents((all.data || []).filter((s) => normCls(s.class) === normCls(cls)));
-        const map = {};
-        for (const r of day.data || []) map[r.student_name] = r.status || "present";
-        setMarks(map);
-        // term totals per student (present/absent/late across every recorded day)
-        const hist = {};
-        for (const r of term.data || []) {
-          const h = (hist[r.student_name] ||= { present: 0, absent: 0, late: 0 });
-          if (h[r.status] !== undefined) h[r.status] += 1;
-        }
-        setHistory(hist);
+      .then(([stu, att, set]) => {
+        if (stu.error) throw stu.error;
+        const s = (set.data && set.data[0]) || {};
+        setSchoolDays(Number.isFinite(parseInt(s.schoolOpened, 10)) ? parseInt(s.schoolOpened, 10) : null);
+        setRoster(stu.data || []);
+        // Keep the selected term's rows. When a term is chosen, only rows tagged
+        // with that term (case/space-insensitive) count; "All terms" keeps every
+        // record so a teacher can still review history across the session.
+        const wanted = normCls(term);
+        const rows = (att.data || []).filter((r) => !wanted || normCls(r.term || "") === wanted);
+        setRecords(rows);
       })
       .catch((e) => toast.error("Load failed: " + e.message))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [cls, date]);
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [cls, term]);
 
-  const setMark = (name, v) => setMarks((m) => ({ ...m, [name]: v }));
-
-  const save = async () => {
-    const entries = Object.entries(marks);
-    if (!entries.length) { toast.warn("Nothing to save — load the roster first."); return; }
-    if (!saveClasses.some((c) => normCls(c) === normCls(cls))) {
-      toast.error("You may only take attendance for a class you are the class teacher of.");
-      return;
+  // Group the day-records under each pupil name.
+  const byStudent = useMemo(() => {
+    const map = {};
+    for (const r of records) {
+      const key = r.student_name || "(unknown)";
+      (map[key] ||= []).push(r);
     }
-    setSaving(true);
-    const idMap = Object.fromEntries(students.map((s) => [s.name, s.id]));
-    const payload = entries.map(([name, status]) => ({
-      student_id: idMap[name] ?? null,
-      student_name: name,
-      class: cls,
-      date,
-      status,
-      recorded_by: scope?.staff?.email,
-      method: "class",
-    }));
-    const { error } = await supabase
-      .from("jmis_attendance")
-      .upsert(payload, { onConflict: "student_name,class,date" });
-    setSaving(false);
-    if (error) { toast.error(error.message); return; }
-    logAction(supabase, { email: scope?.staff?.email, role: "staff", action: "class_attendance_save", targetTable: "jmis_attendance", details: { class: cls, date, pupils: payload.length } });
-    toast.success(`Attendance saved for ${cls} — ${date}.`);
-  };
+    return map;
+  }, [records]);
 
-  const stats = useMemo(() => {
-    const counts = { present: 0, absent: 0, late: 0 };
-    for (const v of Object.values(marks)) if (counts[v] !== undefined) counts[v] += 1;
-    return counts;
-  }, [marks]);
-
-  const visible = useMemo(() => {
+  // The list to display: the enrolled roster, plus any name that has records
+  // but is missing from the roster (e.g. a pupil who moved class) so their
+  // attendance is never silently hidden.
+  const students = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    for (const s of roster) {
+      if (s.name && !seen.has(s.name)) { seen.add(s.name); list.push({ name: s.name, id: s.id }); }
+    }
+    for (const name of Object.keys(byStudent)) {
+      if (!seen.has(name)) { seen.add(name); list.push({ name, id: null }); }
+    }
     const q = search.trim().toLowerCase();
-    return q ? students.filter((s) => s.name?.toLowerCase().includes(q)) : students;
-  }, [students, search]);
+    return q ? list.filter((x) => x.name.toLowerCase().includes(q)) : list;
+  }, [roster, byStudent, search]);
+
+  const totals = useMemo(() => {
+    let present = 0;
+    for (const r of records) if (r.status !== "absent") present += 1;
+    return { present };
+  }, [records]);
 
   if (!scope) return null;
 
@@ -112,8 +119,8 @@ export default function StaffAttendancePage() {
       <div className="ap-card">
         <div className="ap-card-head"><RiTimeLine /> Attendance</div>
         <div className="ap-empty pad">
-          No classes are assigned to you yet. Once the administrator assigns you a class,
-          the register will appear here. Your own gate sign-in/out history is on the dashboard.
+          No classes are assigned to you yet, so there is no attendance to display. Once the
+          administrator assigns you a class, your pupils' attendance records will appear here.
         </div>
       </div>
     );
@@ -124,27 +131,24 @@ export default function StaffAttendancePage() {
       <div className="ap-head">
         <div>
           <h1 className="ap-title"><span className="ap-title-ic"><RiTimeLine /></span>Class Attendance</h1>
-          <p className="ap-sub">View the register for any class you teach; mark &amp; save it for the class(es) you are class teacher of. Re-saving the same day updates the records.</p>
+          <p className="ap-sub">
+            Attendance recorded school-wide via the attendance app / admin sign-in. View each
+            pupil&apos;s attendance for the selected term — this page does not take attendance.
+          </p>
         </div>
         <div className="ap-actions">
-          <span className="ap-pill blue">{stats.present} present · {stats.absent} absent · {stats.late} late</span>
-          <button className="ap-btn primary" onClick={save} disabled={saving || !students.length || !canSave} title={canSave ? "" : "Only the class teacher may save this register"}>
-            <RiSaveLine /> {saving ? "Saving…" : "Save register"}
-          </button>
+          <span className="ap-pill blue">{students.length} pupils · {totals.present} check-in{totals.present === 1 ? "" : "s"}{term ? ` (${term})` : ""}</span>
         </div>
       </div>
 
-      {!canSave && (
-        <div className="ap-empty" style={{ padding: "8px 12px", marginBottom: 8, borderRadius: 8 }}>
-          Read-only: you teach this class but are not its class teacher, so you can view the register but not change it.
-        </div>
-      )}
-
       <div className="ap-toolbar">
-        <select className="ap-input" value={cls} onChange={(e) => setCls(e.target.value)}>
+        <select className="ap-input" value={cls} onChange={(e) => { setCls(e.target.value); setExpanded(""); }}>
           {myClasses.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <input className="ap-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ maxWidth: 180 }} />
+        <select className="ap-input" value={term} onChange={(e) => { setTerm(e.target.value); setExpanded(""); }} style={{ maxWidth: 180 }}>
+          <option value="">All terms</option>
+          {TERMS.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
         <div className="ap-search">
           <RiSearchLine />
           <input className="ap-input" placeholder="Search student…" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -153,40 +157,95 @@ export default function StaffAttendancePage() {
       </div>
 
       <div className="ap-card">
-        <div className="ap-card-head"><span className="ic"><RiTimeLine /></span> {cls} — {date}</div>
+        <div className="ap-card-head">
+          <span className="ic"><RiTimeLine /></span> {cls} — {term || "All terms"}
+          {schoolDays ? ` · ${schoolDays} school days this term` : ""}
+        </div>
         {loading ? (
-          <div className="ap-loading"><div className="ap-spinner" /> Loading roster…</div>
+          <div className="ap-loading"><div className="ap-spinner" /> Loading attendance records…</div>
         ) : (
           <div className="ap-tablewrap">
             <table className="ap-table">
-              <thead><tr><th>#</th><th>Student</th><th style={{ width: 320 }}>Today</th><th>Term history</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Student</th>
+                  <th style={{ width: 130 }}>Present</th>
+                  <th style={{ width: 130 }}>Absent</th>
+                  <th style={{ width: 130 }}>Attendance</th>
+                  <th>Last check-in</th>
+                  <th style={{ width: 90 }}></th>
+                </tr>
+              </thead>
               <tbody>
-                {visible.length === 0 ? (
-                  <tr><td colSpan={4} className="ap-empty">No students in {cls} yet.</td></tr>
-                ) : visible.map((s, i) => {
-                  const h = history[s.name] || { present: 0, absent: 0, late: 0 };
+                {students.length === 0 ? (
+                  <tr><td colSpan={7} className="ap-empty">No attendance records for {cls}{term ? ` (${term})` : ""} yet.</td></tr>
+                ) : students.map((s, i) => {
+                  const recs = byStudent[s.name] || [];
+                  const present = recs.length;
+                  const absent = schoolDays != null ? Math.max(schoolDays - present, 0) : null;
+                  const pct = schoolDays ? Math.round((present / schoolDays) * 100) : null;
+                  const last = recs[0]; // records ordered date desc
+                  const isOpen = expanded === s.name;
                   return (
-                  <tr key={s.id ?? `${s.name}-${i}`}>
-                    <td>{i + 1}</td>
-                    <td><b>{s.name}</b></td>
-                    <td>
-                      {canSave ? (["present", "absent", "late"].map((v) => (
-                        <button key={v} type="button"
-                          className={"ap-btn sm" + (marks[s.name] === v ? " primary" : "")}
-                          style={{ marginRight: 6, textTransform: "capitalize" }}
-                          onClick={() => setMark(s.name, v)}>
-                          {v}
-                        </button>
-                      ))) : (
-                        <span className="ap-muted" style={{ textTransform: "capitalize" }}>{marks[s.name] || "—"}</span>
+                    <React.Fragment key={s.id ?? s.name}>
+                      <tr>
+                        <td>{i + 1}</td>
+                        <td><b>{s.name}</b></td>
+                        <td><span className="ap-badge ok">{present} day{present === 1 ? "" : "s"}</span></td>
+                        <td>{absent == null ? <span className="ap-muted">—</span> : <span className="ap-badge red">{absent}</span>}</td>
+                        <td>{pct == null ? <span className="ap-muted">—</span> : `${pct}%`}</td>
+                        <td>{last ? <span>{fmtDay(last.date)} · {fmtTime(last.check_in_time)}</span> : <span className="ap-muted">Never</span>}</td>
+                        <td>
+                          {recs.length > 0 && (
+                            <button
+                              type="button"
+                              className="ap-btn sm"
+                              onClick={() => setExpanded(isOpen ? "" : s.name)}
+                            >
+                              {isOpen ? "Hide" : "History"}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr>
+                          <td colSpan={7} style={{ background: "rgba(0,0,0,0.02)", padding: 0 }}>
+                            <div style={{ padding: "8px 14px 12px" }}>
+                              <div className="ap-muted" style={{ marginBottom: 6 }}>
+                                Daily attendance log — {s.name} ({recs.length} day{recs.length === 1 ? "" : "s"})
+                              </div>
+                              <table className="ap-table">
+                                <thead>
+                                  <tr>
+                                    <th style={{ width: 160 }}>Date</th>
+                                    <th>Check-in</th>
+                                    <th>Check-out</th>
+                                    <th>Method</th>
+                                    <th>Status</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {recs.map((r, j) => (
+                                    <tr key={`${r.id ?? j}`}>
+                                      <td>{fmtDay(r.date)}</td>
+                                      <td>{fmtTime(r.check_in_time)}</td>
+                                      <td>{fmtTime(r.check_out_time)}</td>
+                                      <td><span style={{ textTransform: "capitalize" }}>{r.method || "—"}</span></td>
+                                      <td>
+                                        {r.status
+                                          ? <span className={`ap-badge ${r.status === "absent" ? "red" : r.status === "late" ? "warn" : "ok"}`} style={{ textTransform: "capitalize" }}>{r.status}</span>
+                                          : <span className="ap-badge ok">present</span>}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td>
-                      <span className="ap-badge ok" style={{ marginRight: 4 }}>P {h.present}</span>
-                      <span className="ap-badge red" style={{ marginRight: 4 }}>A {h.absent}</span>
-                      <span className="ap-badge warn">L {h.late}</span>
-                    </td>
-                  </tr>
+                    </React.Fragment>
                   );
                 })}
               </tbody>

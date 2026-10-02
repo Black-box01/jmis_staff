@@ -4,7 +4,7 @@ import React, { useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
-import { normCls, normSub } from "../utils/scope.js";
+import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
 import { listConversations } from "../utils/chatApi.js";
 import {
   RiSchoolLine,
@@ -73,7 +73,7 @@ export default function StaffHome() {
         .order("created_at", { ascending: false })
         .limit(150)
         .then(({ data }) =>
-          (data || []).filter((r) => canSee(r[filterCls], filterSub ? r[filterSub] : "")).slice(0, 5)
+          (data || []).filter((r) => inCurrentSession(r, session) && canSee(r[filterCls], filterSub ? r[filterSub] : "")).slice(0, 5)
         )
         .catch(() => []);
 

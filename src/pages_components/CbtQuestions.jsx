@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../supabaseClient';
+import { StaffContext } from '../components/StaffShell.jsx';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import Button from 'react-bootstrap/Button';
@@ -61,6 +62,10 @@ const SESSION_TYPES = {
 // testing
 
 const CbtQuestions = () => {
+  // Staff-portal authorization source of truth: a validated scope (populated
+  // from jmis_staff + jmis_staff_assignments and enforced by the ScopeGate
+  // wrapper). The copied admin role tables are NOT the staff access list.
+  const scope = useContext(StaffContext);
   const [user, setUser] = useState();
   const [teacherAuth, setTeacherAuth] = useState([]);
   const [userAuth, setUserAuth] = useState([]);
@@ -168,24 +173,20 @@ const CbtQuestions = () => {
           supabase.from('devauth').select('email')
         ]);
         
-        // Handle teacher auth data
-        if (teacherData.error) throw teacherData.error;
+        // Role tables only drive the developer-only controls. In the staff
+        // portal a staff token may be RLS-denied on these reads, so treat them
+        // as fail-soft (never abort init) and rely on scope for authorization.
         setTeacherAuth(teacherData.data || []);
-        
-        // Handle user auth data
-        if (userData.error) throw userData.error;
         setUserAuth(userData.data || []);
-        
-        // Handle dev auth data
-        if (devData.error) throw devData.error;
         setDevAuth(devData.data || []);
-        
-        // If user is authorized (teacher, admin, or dev), fetch CBT questions
+
+        // If user is authorized (teacher, admin, dev OR a valid staff scope),
+        // fetch CBT questions.
         const isTeacher = teacherData.data && teacherData.data.some(auth => auth.email === currentUser?.user_metadata?.email);
         const isAdmin = userData.data && userData.data.some(auth => auth.email === currentUser?.user_metadata?.email);
         const isDev = devData.data && devData.data.some(auth => auth.email === currentUser?.user_metadata?.email);
-        
-        if (isTeacher || isAdmin || isDev) {
+
+        if (isTeacher || isAdmin || isDev || scope) {
           await fetchCbtQuestions();
         }
       } catch (error) {
@@ -970,7 +971,7 @@ ${questionsList}`;
 
   // ---- derived access + visible list (computed once for the whole render) ----
   const userEmail = user?.user_metadata?.email;
-  const isAuthed = [teacherAuth, userAuth, devAuth].some(
+  const isAuthed = !!scope || [teacherAuth, userAuth, devAuth].some(
     (list) => list && list.some && list.some((auth) => auth.email === userEmail)
   );
   const isDevUser = !!(devAuth && devAuth.some && devAuth.some((auth) => auth.email === userEmail));
@@ -1345,20 +1346,12 @@ ${questionsList}`;
                 
               >
                 <option value="">Select class</option>
-                <option value="Creche">Creche</option>
-                <option value="PreNursery1">Pre-Nursery 1</option>
-                <option value="PreNursery2">Pre-Nursery 2</option>
-                <option value="Nursery1">Nursery 1</option>
-                <option value="Nursery2">Nursery 2</option>
-                <option value="Year 1">Year 1</option>
-                <option value="Year 2">Year 2</option>
-                <option value="Year 3">Year 3</option>
-                <option value="Year 4">Year 4</option>
-                <option value="Year 5">Year 5</option>
-                <option value="Year 6">Year 6</option>
-                <option value="Year 7">Year 7</option>
-                <option value="Year 8">Year 8</option>
-                <option value="Year 9">Year 9</option>
+                {(scope?.allClasses || [])
+                  .slice()
+                  .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }))
+                  .map((cls) => (
+                    <option key={cls} value={cls}>{cls}</option>
+                  ))}
               </Form.Select>
             </Form.Group>
             <Form.Group controlId="formTerm">

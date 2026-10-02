@@ -36,11 +36,13 @@ export async function fetchStaffScope(email, userId) {
   }
   if (!staff) return null;
 
-  // current session for assignment filtering
+  // current session + term for page-level filtering
   let session = "";
+  let term = "";
   try {
-    const { data: settings } = await supabase.from("jmis_settings").select("session").limit(1);
+    const { data: settings } = await supabase.from("jmis_settings").select("session, term").limit(1);
     session = settings?.[0]?.session || "";
+    term = settings?.[0]?.term || "";
   } catch (_) {/* optional */}
 
   let assignments = [];
@@ -82,6 +84,7 @@ export async function fetchStaffScope(email, userId) {
   return {
     staff,
     session,
+    term,
     assignments,
     classTeacherClasses,
     subjectPairs,
@@ -112,13 +115,22 @@ export function normSub(v) {
   return String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+// Is a stored row from the CURRENT academic session? Rows with no session
+// tag (legacy) are kept so older data does not silently disappear; anything
+// explicitly tagged to a different session is hidden once a session is set.
+export function inCurrentSession(row, session) {
+  const s = String(row?.academic_session || "").trim();
+  if (!s || !session) return true;
+  return s === session;
+}
+
 // Defensive re-check for verbatim-copied pages (Result, CbtQuestions):
 // returns true when `scope` may write this row of `table`, plus a reason.
 export function guardWrite(scope, table, rows) {
   if (!scope || scope.isGeneral) return { ok: false, reason: "No class assignment — portal write access is disabled." };
   const email = String(scope.staff?.email || "").toLowerCase();
   const t = String(table || "").toLowerCase();
-  const ACADEMIC_TABLES = ["jmis_result", "jmis_notes", "jmis_assignments", "jmis_lesson_plans", "jmis_scheme_of_work", "jmis_class_participation", "jmis_student_reviews", "jmis_attendance"];
+  const ACADEMIC_TABLES = ["jmis_result", "jmis_notes", "jmis_assignments", "jmis_lesson_plans", "jmis_attendance"];
   if (scope.isAcademic === false && (t.startsWith("jmis_cbt") || ACADEMIC_TABLES.includes(t))) {
     return { ok: false, reason: "Non-academic staff cannot use academic features — ask the administrator if your department is wrong." };
   }
@@ -152,16 +164,12 @@ export function guardWrite(scope, table, rows) {
       if (row.created_by && String(row.created_by).toLowerCase() !== email) {
         return { ok: false, reason: "Announcements must be created under your own account." };
       }
-    } else if (t === "jmis_notes" || t === "jmis_assignments" || t === "jmis_lesson_plans" || t === "jmis_scheme_of_work") {
+    } else if (t === "jmis_notes" || t === "jmis_assignments" || t === "jmis_lesson_plans") {
       const subjectOk =
         scope.classTeacherClasses.some((c) => normCls(c) === normCls(row.class)) ||
         scope.subjectPairs.some((p) => normCls(p.class) === normCls(row.class) && normSub(p.subject) === normSub(row.subject));
       if (!mayClass(row.class) || !subjectOk) {
         return { ok: false, reason: `This resource targets a class/subject outside your assignment (${row.class} · ${row.subject}).` };
-      }
-    } else if (t === "jmis_class_participation" || t === "jmis_student_reviews") {
-      if (!mayPair(row.class, row.subject)) {
-        return { ok: false, reason: `You may only record ${row.subject || "?"} for ${row.class || "?"} if it is assigned to you.` };
       }
     } else if (t === "jmis_attendance") {
       // class attendance — class teachers only

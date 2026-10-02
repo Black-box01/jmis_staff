@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Button } from "react-bootstrap";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
-import { normCls, normSub } from "../utils/scope.js";
+import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
 import { logAction } from "../api/auditLog.js";
 import { schoolSubjects } from "../utils/subjectUtils.js";
 import { toast } from "react-toastify";
@@ -15,6 +15,8 @@ import {
   RiEditLine,
   RiDeleteBinLine,
   RiUploadCloud2Line,
+  RiAttachmentLine,
+  RiCloseLine,
 } from "react-icons/ri";
 import "../styles/AdminPages.css";
 
@@ -46,6 +48,63 @@ export function useScopedOptions() {
   return { scope, classes, subjectsFor };
 }
 
+// Theme-aware drag & drop attachment picker that replaces the raw browser
+// file input: click (or Enter/Space) opens the native dialog, dropping a file
+// runs the same upload. Once attached the file shows as a chip with an open
+// link and a remove button; a paste-a-link fallback stays available below.
+// (Ported verbatim from the admin portal's AdminAcademicsKit.jsx.)
+function FileDrop({ value, name, busy, onFile, onClear }) {
+  const inputRef = useRef(null);
+  const [drag, setDrag] = useState(false);
+  const fileName = name || (value ? decodeURIComponent(value.split("/").pop().split("?")[0]) : "");
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDrag(false);
+    const f = e.dataTransfer?.files?.[0];
+    if (f && !busy) onFile(f);
+  };
+  if (value && !busy) {
+    return (
+      <div className="ap-filechip">
+        <RiAttachmentLine />
+        <a href={value} target="_blank" rel="noopener noreferrer" title={fileName}>
+          {fileName || "Attached file"}
+        </a>
+        <button type="button" className="ap-filechip-x" title="Remove attachment" onClick={onClear}>
+          <RiCloseLine />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div
+        className={`ap-dropzone${drag ? " drag" : ""}${busy ? " busy" : ""}`}
+        role="button"
+        tabIndex={0}
+        aria-label="Attach a file"
+        onClick={() => { if (!busy) inputRef.current?.click(); }}
+        onKeyDown={(e) => { if (!busy && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); inputRef.current?.click(); } }}
+        onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); if (!busy) setDrag(true); }}
+        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); if (!busy) setDrag(true); }}
+        onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setDrag(false); }}
+        onDrop={handleDrop}
+      >
+        <RiUploadCloud2Line className="ap-dropzone-ic" />
+        <div>
+          <div className="ap-dropzone-title">{busy ? "Uploading, please wait…" : "Drag & drop a file here"}</div>
+          <div className="ap-dropzone-sub">or click to browse (PDF, DOCX, images, video…)</div>
+        </div>
+      </div>
+      <input
+        ref={inputRef} type="file" hidden
+        onChange={(e) => { if (e.target.files?.[0]) onFile(e.target.files[0]); e.target.value = ""; }}
+      />
+    </>
+  );
+}
+
 /**
  * Config-driven CRUD screen for the staff-portal academic tables.
  * config: {
@@ -67,6 +126,7 @@ export function makeAcademicsPage(config) {
     const [editing, setEditing] = useState(null);
     const [form, setForm] = useState({});
     const [fileBusy, setFileBusy] = useState(false);
+    const [fileNames, setFileNames] = useState({});
 
     const load = () => {
       if (!config.table) return;
@@ -80,6 +140,7 @@ export function makeAcademicsPage(config) {
           if (error) toast.error(`Could not load ${config.title.toLowerCase()}: ${error.message}`);
           // defensive scope filter — only my classes (and my subjects when pair-scoped)
           const mine = (data || []).filter((r) =>
+            inCurrentSession(r, scope?.session) &&
             classes.some((c) => normCls(c) === normCls(r.class)) &&
             (scope?.classTeacherClasses.some((c) => normCls(c) === normCls(r.class)) ||
               scope?.subjectPairs.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject)))
@@ -120,6 +181,7 @@ export function makeAcademicsPage(config) {
       try {
         const url = await uploadAcademicFile(file, config.table);
         setField(key, url);
+        setFileNames((n) => ({ ...n, [key]: file.name }));
         toast.success("File uploaded.");
       } catch (e) {
         toast.error("Upload failed: " + e.message);
@@ -272,12 +334,18 @@ export function makeAcademicsPage(config) {
                     </select>
                   ) : c.type === "file" ? (
                     <div>
-                      <input className="ap-input" type="file" disabled={fileBusy} onChange={(e) => onPickFile(c.key, e.target.files?.[0])} />
-                      {form[c.key] ? (
-                        <a className="ap-muted" href={form[c.key]} target="_blank" rel="noopener noreferrer" style={{ fontSize: "0.8rem", display: "inline-block", marginTop: 4 }}>
-                          <RiUploadCloud2Line /> attached file — open
-                        </a>
-                      ) : fileBusy ? <span className="ap-muted" style={{ fontSize: "0.8rem" }}>Uploading…</span> : null}
+                      <FileDrop
+                        value={form[c.key]}
+                        name={fileNames[c.key]}
+                        busy={fileBusy}
+                        onFile={(file) => onPickFile(c.key, file)}
+                        onClear={() => { setField(c.key, ""); setFileNames((n) => ({ ...n, [c.key]: "" })); }}
+                      />
+                      <div className="ap-or">or paste a link</div>
+                      <input
+                        className="ap-input" placeholder="https://… (file link)"
+                        value={form[c.key] || ""} onChange={(e) => setField(c.key, e.target.value)}
+                      />
                     </div>
                   ) : (
                     <input className="ap-input" type={c.type === "number" ? "number" : c.type === "date" ? "date" : "text"} value={form[c.key] ?? ""} placeholder={c.placeholder} onChange={(e) => setField(c.key, e.target.value)} />

@@ -4,7 +4,7 @@ import React, { useContext, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
 import { useScopedOptions } from "./AcademicsKit.jsx";
-import { normCls, normSub } from "../utils/scope.js";
+import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
 import { logAction } from "../api/auditLog.js";
 import { toast } from "react-toastify";
 import {
@@ -43,6 +43,7 @@ export default function StaffSubmissions() {
         if (e1) throw e1;
         // defensive scope filter — only my classes/subjects (same as AcademicsKit)
         const mine = (asg || []).filter((r) =>
+          inCurrentSession(r, scope?.session) &&
           classes.some((c) => normCls(c) === normCls(r.class)) &&
           (scope?.classTeacherClasses.some((c) => normCls(c) === normCls(r.class)) ||
             scope?.subjectPairs.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject)))

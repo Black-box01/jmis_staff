@@ -8,6 +8,22 @@ import { RiGroupLine, RiSearchLine, RiRefreshLine } from "react-icons/ri";
 import { toast } from "react-toastify";
 import "../styles/AdminPages.css";
 
+// Student passport images are stored in jmis_student.passport as a BARE
+// FILENAME inside the public 'passport' storage bucket (same contract the
+// admin FullStudent page uses), so render them via the bucket's public URL.
+// Legacy rows that already hold a full URL are used as-is; empty falls back
+// to the shared placeholder so an avatar is always shown.
+const PASSPORT_BUCKET = "passport";
+const PASSPORT_PLACEHOLDER = "placeholder.png";
+function passportSrc(value) {
+  const v = String(value || "").trim();
+  if (!v) {
+    return supabase.storage.from(PASSPORT_BUCKET).getPublicUrl(PASSPORT_PLACEHOLDER).data.publicUrl;
+  }
+  if (/^https?:\/\//i.test(v)) return v;
+  return supabase.storage.from(PASSPORT_BUCKET).getPublicUrl(v).data.publicUrl;
+}
+
 // Read-only student roster. A staff member sees the roster of every class in
 // their assignment — class-teacher classes and classes where they teach a
 // subject (a subject teacher may be assigned several classes/subjects).
@@ -104,9 +120,11 @@ export default function StaffStudents() {
                       <td>{i + 1}</td>
                       <td>
                         <div className="enq-row-name" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          {s.passport ? (
-                            <img src={s.passport} alt="" style={{ width: 30, height: 30, borderRadius: "50%", objectFit: "cover" }} />
-                          ) : null}
+                          <img
+                            src={passportSrc(s.passport)}
+                            alt={`${s.name}'s passport`}
+                            style={{ width: 34, height: 34, borderRadius: "50%", objectFit: "cover", background: "#e9edf2" }}
+                          />
                           <b>{s.name}</b>
                         </div>
                       </td>

@@ -19,9 +19,6 @@ import {
   RiFileTextLine,
   RiInboxLine,
   RiDraftLine,
-  RiNodeTree,
-  RiMedalLine,
-  RiChatNewLine,
   RiTimeLine,
   RiUserLine,
   RiLogoutBoxRLine,
@@ -50,9 +47,6 @@ const NAV = [
   { href: "/assignments", label: "Assignments", icon: RiFileTextLine, need: "teaching" },
   { href: "/submissions", label: "Submissions", icon: RiInboxLine, need: "teaching" },
   { href: "/lesson_plans", label: "Lesson Plans", icon: RiDraftLine, need: "teaching" },
-  { href: "/scheme_of_work", label: "Scheme of Work", icon: RiNodeTree, need: "teaching" },
-  { href: "/participation", label: "Participation", icon: RiMedalLine, need: "teaching" },
-  { href: "/reviews", label: "Student Reviews", icon: RiChatNewLine, need: "teaching" },
   { href: "/announcements", label: "Announcements", icon: RiShieldCrossLine },
   { href: "/chat", label: "Messages", icon: RiMessage2Line },
   { href: "/attendance", label: "Class Attendance", icon: RiTimeLine, need: "teaching" },
@@ -63,6 +57,8 @@ export default function StaffShell({ children }) {
   const [state, setState] = useState({ phase: "checking" }); // checking | ready | blocked | suspended | nostaff | signedout
   const [scope, setScope] = useState(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const [theme, setTheme] = useState("light");
   const pathname = usePathname();
   const router = useRouter();
@@ -73,6 +69,22 @@ export default function StaffShell({ children }) {
     setTheme(getEffectiveTheme());
   }, []);
   const onToggleTheme = () => setTheme(toggleTheme());
+
+  // Track mobile viewport: below 800px the sidebar becomes an off-canvas
+  // drawer opened from the topbar hamburger instead of a permanent rail.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 800px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
+  // Auto-close the mobile drawer on navigation.
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
 
   const resolve = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -194,14 +206,25 @@ export default function StaffShell({ children }) {
   });
   const ctxValue = { ...scope, signOut, reload: resolve };
 
+  const showLabels = isMobile || !collapsed;
+  const toggleSidebar = () => (isMobile ? setMobileOpen((o) => !o) : setCollapsed((c) => !c));
+
   return (
     <StaffContext.Provider value={ctxValue}>
-      <div className={"staff-shell" + (collapsed ? " collapsed" : "")}>
+      <div className={"staff-shell" + (collapsed ? " collapsed" : "") + (isMobile && mobileOpen ? " mobile-open" : "")}>
         <ToastContainer position="top-center" />
+        {isMobile && mobileOpen && (
+          <div className="staff-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+        )}
         <aside className="staff-side">
+          <div className="staff-side-head">
+            <button className="staff-side-collapse" onClick={toggleSidebar} title={isMobile ? "Close menu" : collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-label="Toggle sidebar">
+              <RiMenuLine />
+            </button>
+          </div>
           <div className="staff-side-brand">
             <img src="/logo.jpg" alt="JMIS" />
-            {!collapsed && (
+            {showLabels && (
               <div>
                 <b>Staff Portal</b>
                 <span>JMIS School</span>
@@ -213,39 +236,41 @@ export default function StaffShell({ children }) {
               const active = pathname === href || pathname.startsWith(href + "/");
               return (
                 <Link key={href} href={href} className={"staff-navitem" + (active ? " active" : "")}>
-                  <Icon /> {!collapsed && <span>{label}</span>}
+                  <Icon /> {showLabels && <span>{label}</span>}
                 </Link>
               );
             })}
           </nav>
           <div className="staff-side-foot">
-            {!academic && !collapsed && (
+            {!academic && showLabels && (
               <p className="staff-general-note">
                 Non-academic staff — academic features are disabled for your account.
               </p>
             )}
-            {academic && scope.isGeneral && !collapsed && (
+            {academic && scope.isGeneral && showLabels && (
               <p className="staff-general-note">
                 General staff — class features unlock once the admin assigns you a class/subject.
               </p>
             )}
-            <button className="staff-navitem" onClick={() => setCollapsed((c) => !c)} title="Toggle sidebar">
-              <RiMenuLine /> {!collapsed && <span>Collapse</span>}
-            </button>
-            <button className="staff-navitem danger" onClick={signOut}>
-              <RiLogoutBoxRLine /> {!collapsed && <span>Sign out</span>}
+            <button className="staff-signout" onClick={signOut} title="Sign out">
+              <RiLogoutBoxRLine /> {showLabels && <span>Sign out</span>}
             </button>
           </div>
         </aside>
         <main className="staff-main">
           <header className="staff-topbar">
-            <div>
-              <b>{scope.staff.name}</b>
-              <span className="ap-muted">
-                {scope.staff.staff_no ? `${scope.staff.staff_no} · ` : ""}
-                {scope.staff.designation || "Staff"}
-                {scope.session ? ` · ${scope.session}` : ""}
-              </span>
+            <div className="staff-topbar-left">
+              <button className="staff-menu-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
+                <RiMenuLine />
+              </button>
+              <div className="staff-topbar-id">
+                <b>{scope.staff.name}</b>
+                <span className="ap-muted">
+                  {scope.staff.staff_no ? `${scope.staff.staff_no} · ` : ""}
+                  {scope.staff.designation || "Staff"}
+                  {scope.session ? ` · ${scope.session}` : ""}
+                </span>
+              </div>
             </div>
             <div className="d-flex align-items-center gap-2">
               <button
@@ -256,7 +281,7 @@ export default function StaffShell({ children }) {
                 {theme === "dark" ? <RiSunLine /> : <RiMoonLine />} {theme === "dark" ? "Light" : "Dark"}
               </button>
               {process.env.NEXT_PUBLIC_WEBSITE_URL && (
-                <a className="ap-btn sm ghost" href={process.env.NEXT_PUBLIC_WEBSITE_URL} target="_blank" rel="noopener noreferrer">
+                <a className="ap-btn sm ghost staff-website-link" href={process.env.NEXT_PUBLIC_WEBSITE_URL} target="_blank" rel="noopener noreferrer">
                   School website ↗
                 </a>
               )}

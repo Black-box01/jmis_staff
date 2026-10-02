@@ -120,6 +120,11 @@
   padding: 10px 16px;
   font-size: 0.9rem;
   font-weight: 700;
+  /* Neutral default fill so a bare `.ap-btn` / `.ap-btn sm` (its white text
+     would otherwise be white-on-transparent and invisible in light mode) is
+     always legible. Colour variants below override this; soft/ghost override
+     it with their own themed background + text colour. */
+  background: linear-gradient(120deg, #55606f, #6b7686);
   color: #fff;
   cursor: pointer;
   transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
@@ -156,6 +161,12 @@
 }
 
 .ap-btn.red {
+  background: linear-gradient(120deg, #a13834, #d9534f);
+}
+
+/* `danger` was used as a modifier (delete buttons) but never had a fill rule,
+   so those buttons inherited the invisible base. Give it the red fill. */
+.ap-btn.danger {
   background: linear-gradient(120deg, #a13834, #d9534f);
 }
 
@@ -948,4 +959,135 @@ html[data-theme="dark"] .enq-message,
 html[data-theme="dark"] .enq-note {
   background: rgba(255, 255, 255, 0.04);
   border-color: #2a2f3a;
+}
+
+/* ---------- Attachment drag & drop (E-Notes / Assignments forms) ---------- */
+.ap-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.ap-dropzone:hover {
+  border-color: #4e9f38;
+  background: rgba(78, 159, 56, 0.05);
+}
+.ap-dropzone:focus-visible {
+  outline: none;
+  border-color: #4e9f38;
+  box-shadow: 0 0 0 3px rgba(78, 159, 56, 0.18);
+}
+.ap-dropzone.drag {
+  border-color: #1e5128;
+  background: rgba(30, 81, 40, 0.08);
+  box-shadow: 0 0 0 3px rgba(30, 81, 40, 0.12);
+}
+.ap-dropzone.busy {
+  cursor: progress;
+  opacity: 0.75;
+}
+.ap-dropzone-ic {
+  font-size: 28px;
+  color: #4e9f38;
+  flex: 0 0 auto;
+}
+.ap-dropzone-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--text-primary, #1f2937);
+}
+.ap-dropzone-sub {
+  font-size: 0.78rem;
+  color: var(--text-secondary, #6b7280);
+}
+.ap-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary, #9ca3af);
+}
+.ap-or::before,
+.ap-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--card-border, #e5e7eb);
+}
+.ap-filechip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(78, 159, 56, 0.35);
+  background: rgba(78, 159, 56, 0.08);
+  font-size: 0.85rem;
+}
+.ap-filechip > svg {
+  color: #1e5128;
+  flex: 0 0 auto;
+}
+.ap-filechip a {
+  flex: 1;
+  min-width: 0;
+  color: #1e5128;
+  font-weight: 600;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ap-filechip a:hover { text-decoration: underline; }
+.ap-filechip-x {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary, #6b7280);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 6px;
+  line-height: 0;
+  flex: 0 0 auto;
+}
+.ap-filechip-x:hover {
+  background: rgba(217, 83, 79, 0.12);
+  color: #d9534f;
+}
+
+html[data-theme="dark"] .ap-dropzone {
+  background: #232837;
+  border-color: #3a4150;
+}
+html[data-theme="dark"] .ap-dropzone:hover {
+  border-color: #4e9f38;
+  background: rgba(78, 159, 56, 0.08);
+}
+html[data-theme="dark"] .ap-dropzone.drag {
+  border-color: #86efac;
+  background: rgba(78, 159, 56, 0.14);
+}
+html[data-theme="dark"] .ap-dropzone-title { color: #e5e7eb !important; }
+html[data-theme="dark"] .ap-filechip {
+  background: rgba(78, 159, 56, 0.12);
+  border-color: rgba(78, 159, 56, 0.35);
+}
+html[data-theme="dark"] .ap-filechip a,
+html[data-theme="dark"] .ap-filechip > svg { color: #86efac; }
+html[data-theme="dark"] .ap-or {
+  color: #6b7280;
+}
+html[data-theme="dark"] .ap-or::before,
+html[data-theme="dark"] .ap-or::after {
+  background: #3a4150;
 }

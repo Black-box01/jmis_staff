@@ -58,13 +58,12 @@ export default function MyClasses() {
               <h5>{p.class} · {p.subject}</h5>
               <span className="ap-badge info">Subject teacher</span>
               <p className="ap-muted scope-note mt-2 mb-2">
-                Access limited to {p.subject} in {p.class}: results, CBT questions, notes, assignments,
-                participation and reviews for this subject only.
+                Access limited to {p.subject} in {p.class}: results, CBT questions, notes
+                and assignments for this subject only.
               </p>
               <div className="d-flex flex-wrap gap-2">
                 <Link className="ap-btn sm" href={`/results?class=${encodeURIComponent(p.class)}&subject=${encodeURIComponent(p.subject)}`}><RiBarChartBoxLine /> Results</Link>
                 <Link className="ap-btn sm" href={`/notes?class=${encodeURIComponent(p.class)}&subject=${encodeURIComponent(p.subject)}`}>Notes</Link>
-                <Link className="ap-btn sm" href={`/participation?class=${encodeURIComponent(p.class)}&subject=${encodeURIComponent(p.subject)}`}>Participation</Link>
               </div>
             </div>
           </div>

@@ -10,6 +10,15 @@ export const metadata = {
   icons: { icon: "/favicon.ico?v=2" },
 };
 
+// Proper mobile scaling: width follows the device, allow pinch-zoom, and let
+// content extend into safe areas (notch / gesture bars).
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 5,
+  viewportFit: "cover",
+};
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en" suppressHydrationWarning>

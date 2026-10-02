@@ -151,7 +151,8 @@ export default function Result() {
   });
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [classStats, setClassStats] = useState([]);
-  const [showClassStats, setShowClassStats] = useState(true); // State to toggle class stats visibility
+  const [showRecordedChart, setShowRecordedChart] = useState(false); // Toggle the "Recorded vs Not Recorded" chart panel (hidden by default)
+  const [showCompleteness, setShowCompleteness] = useState(false); // Toggle the "Result Completeness" panel (hidden by default)
   const [statsClass, setStatsClass] = useState(""); // Class selected in the completion panel
   const [isUploading, setIsUploading] = useState(false); // State to track upload process
   const [purpose, setPurpose] = useState('fullterm'); // State to manage result purpose (fullterm/midterm)
@@ -361,6 +362,22 @@ export default function Result() {
   useEffect(() => {
     console.log("Term filter changed:", termFilter);
   }, [termFilter]);
+
+  // Default the term picker to the session's current term. jmis_settings.term
+  // is stored as "1st Term"/"2nd Term"/"3rd Term"; this picker uses lowercase.
+  useEffect(() => {
+    if (termFilter) return;
+    supabase
+      .from("jmis_settings")
+      .select("term")
+      .limit(1)
+      .then(({ data }) => {
+        const t = String(data?.[0]?.term || "").toLowerCase().trim();
+        if (["1st term", "2nd term", "3rd term"].includes(t)) setTermFilter(t);
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     console.log("Term subjects updated:", termSubjects);
@@ -635,23 +652,11 @@ export default function Result() {
             throw error;
           }
 
-          // F5: no live row – fall back to the most recent archived result (view-only:
-          // id is cleared so saving starts a fresh jmis_result record, never touches history)
-          let effectiveResult = existingResult;
-          if (!effectiveResult || effectiveResult.length === 0) {
-            const { data: archived, error: archErr } = await supabase
-              .from("jmis_result_history")
-              .select("*")
-              .eq("studentId", studentId)
-              .order("archived_at", { ascending: false })
-              .limit(1);
-            if (archErr) throw archErr;
-            if (archived && archived.length === 1) {
-              effectiveResult = [{ ...archived[0], id: undefined }];
-              toast.info("Loaded an archived result from a previous session");
-            }
-          }
-          
+          // Show ONLY the current session's live result. A student with no live
+          // jmis_result row starts a fresh entry rather than surfacing a
+          // previous-session archived result from jmis_result_history.
+          const effectiveResult = existingResult;
+
           // Check if we have exactly one result
           if (effectiveResult && effectiveResult.length === 1) {
             const result = effectiveResult[0];
@@ -1633,10 +1638,16 @@ Number of Subjects: ${termSubjects.length}`;
                 <RiEyeLine /> Preview Result
               </button>
               <button
-                className={`res-btn soft${showClassStats ? " on" : ""}`}
-                onClick={() => setShowClassStats(!showClassStats)} // Toggle visibility
+                className={`res-btn soft${showRecordedChart ? " on" : ""}`}
+                onClick={() => setShowRecordedChart(!showRecordedChart)} // Toggle the chart panel
               >
-                <RiBarChart2Line /> {showClassStats ? "Hide Progress" : "Result Progress"}
+                <RiBarChart2Line /> {showRecordedChart ? "Hide Recorded vs Not Recorded" : "Recorded vs Not Recorded"}
+              </button>
+              <button
+                className={`res-btn soft${showCompleteness ? " on" : ""}`}
+                onClick={() => setShowCompleteness(!showCompleteness)} // Toggle the completeness panel
+              >
+                <RiGroupLine /> {showCompleteness ? "Hide Result Completeness" : "Result Completeness"}
               </button>
               <button
                 className="res-btn blue"
@@ -1648,9 +1659,10 @@ Number of Subjects: ${termSubjects.length}`;
           )}
         </div>
         
-        {showClassStats && (
+        {(showRecordedChart || showCompleteness) && (
           <div className="res-progress">
             <div className="res-progress-grid">
+              {showRecordedChart && (
               <div className="res-card">
                 <div className="res-card-head">
                   <RiBarChart2Line /> Recorded vs Not Recorded
@@ -1670,6 +1682,8 @@ Number of Subjects: ${termSubjects.length}`;
                   </div>
                 )}
               </div>
+              )}
+              {showCompleteness && (
               <div className="res-card">
                 <div className="res-card-head">
                   <RiGroupLine /> Result Completeness
@@ -1711,6 +1725,7 @@ Number of Subjects: ${termSubjects.length}`;
                   ))}
                 </div>
               </div>
+              )}
             </div>
           </div>
         )}

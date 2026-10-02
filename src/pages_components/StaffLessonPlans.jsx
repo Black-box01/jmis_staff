@@ -5,7 +5,7 @@ import { Modal, Button } from "react-bootstrap";
 import { toast } from "react-toastify";
 import { StaffContext } from "../components/StaffShell.jsx";
 import { useScopedOptions, TERMS } from "./AcademicsKit.jsx";
-import { normCls, normSub } from "../utils/scope.js";
+import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
 import { logAction } from "../api/auditLog.js";
 import { supabase } from "../supabaseClient.js";
 import {
@@ -52,6 +52,7 @@ export default function LessonPlansPage() {
     listPlans()
       .then((data) => {
         const mine = (data || []).filter((r) =>
+          inCurrentSession(r, scope?.session) &&
           classes.some((c) => normCls(c) === normCls(r.class)) &&
           (scope?.classTeacherClasses?.some((c) => normCls(c) === normCls(r.class)) ||
             scope?.subjectPairs?.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject)))
