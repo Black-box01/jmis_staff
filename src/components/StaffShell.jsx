@@ -60,6 +60,9 @@ export default function StaffShell({ children }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [theme, setTheme] = useState("light");
+  // True when this tab was opened by an admin via "Sign in as Staff" — the
+  // /impersonate landing sets this sessionStorage flag before handing off here.
+  const [impersonating, setImpersonating] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
 
@@ -69,6 +72,14 @@ export default function StaffShell({ children }) {
     setTheme(getEffectiveTheme());
   }, []);
   const onToggleTheme = () => setTheme(toggleTheme());
+
+  useEffect(() => {
+    try {
+      setImpersonating(sessionStorage.getItem("jmis_impersonating") === "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   // Track mobile viewport: below 800px the sidebar becomes an off-canvas
   // drawer opened from the topbar hamburger instead of a permanent rail.
@@ -141,6 +152,11 @@ export default function StaffShell({ children }) {
 
   const signOut = async () => {
     setActiveScope(null);
+    try {
+      sessionStorage.removeItem("jmis_impersonating");
+    } catch {
+      /* ignore */
+    }
     await signOutSupabase();
     setState({ phase: "signedout" });
     router.replace("/login");
@@ -287,6 +303,23 @@ export default function StaffShell({ children }) {
               )}
             </div>
           </header>
+          {impersonating && (
+            <div
+              className="staff-impersonate-banner"
+              style={{
+                background: "#fff4e5",
+                color: "#8a5a00",
+                border: "1px solid #f0d9a8",
+                borderBottom: "none",
+                padding: "8px 16px",
+                fontSize: "0.85rem",
+                fontWeight: 600,
+              }}
+            >
+              You are viewing as {scope.staff.name} (administrator preview) — actions here create real
+              records for this staff member. Close this tab when done.
+            </div>
+          )}
           <div className="staff-content">{children}</div>
         </main>
       </div>

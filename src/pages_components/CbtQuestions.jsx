@@ -432,7 +432,16 @@ const CbtQuestions = () => {
             // Handle DOCX file - simple text extraction
             toast.info("Processing DOCX file...");
             const arrayBuffer = await file.arrayBuffer();
-            const result = await window.mammoth.extractRawText({ arrayBuffer });
+            // Load mammoth's browser build lazily, only when a DOCX is actually
+            // uploaded. This keeps the (Node-oriented) main entry out of the
+            // initial bundle and replaces the previous `window.mammoth` global,
+            // which was never defined and threw on every .docx upload.
+            const mammothModule = await import("mammoth/mammoth.browser");
+            const mammoth = mammothModule.default || mammothModule;
+            if (!mammoth || typeof mammoth.extractRawText !== "function") {
+              throw new Error("DOCX reader could not be loaded in the browser.");
+            }
+            const result = await mammoth.extractRawText({ arrayBuffer });
             const text = result.value;
             
             // Parse the text content - Updated to handle flexible formats
@@ -1089,22 +1098,22 @@ ${questionsList}`;
               <option value="completion">Completion (Fill-in-Blank)</option>
               <option value="essay">Essay (Free Text)</option>
             </Form.Select>
-            <Button
-              className="cbtq-btn blue"
-              href={sessionType === 'objective' ? '/cbtTemplate.json' : sessionType === 'completion' ? '/completionTemplate.json' : '/essayTemplate.json'}
-              download={sessionType === 'objective' ? 'cbtTemplate.json' : sessionType === 'completion' ? 'completionTemplate.json' : 'essayTemplate.json'}
-            >
-              <RiDownloadLine /> Download {sessionType === 'objective' ? 'Objective' : sessionType === 'completion' ? 'Completion' : 'Essay'} Template
-            </Button>
             {sessionType === 'objective' && (
               <Button
-                className="cbtq-btn soft"
+                className="cbtq-btn green"
                 href="/CBT_Question.docx"
                 download="CBT_Question_Template.docx"
               >
                 <RiFileTextLine /> Download DOCX Template
               </Button>
             )}
+            <Button
+              className={sessionType === 'objective' ? 'cbtq-btn soft' : 'cbtq-btn blue'}
+              href={sessionType === 'objective' ? '/cbtTemplate.json' : sessionType === 'completion' ? '/completionTemplate.json' : '/essayTemplate.json'}
+              download={sessionType === 'objective' ? 'cbtTemplate.json' : sessionType === 'completion' ? 'completionTemplate.json' : 'essayTemplate.json'}
+            >
+              <RiDownloadLine /> Download {sessionType === 'objective' ? 'Objective JSON' : sessionType === 'completion' ? 'Completion' : 'Essay'} Template
+            </Button>
           </div>
 
           {/* Add new dropzone */}

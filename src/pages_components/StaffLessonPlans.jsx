@@ -17,6 +17,7 @@ import {
   deletePlan,
 } from "../utils/lessonPlanApi.js";
 import LessonPlanDoc from "../components/LessonPlanDoc.jsx";
+import { exportLessonPlanToDocx } from "../utils/lessonPlanDocx.js";
 import "../styles/AdminPages.css";
 import {
   RiDraftLine,
@@ -30,6 +31,7 @@ import {
   RiDeleteBackLine,
   RiSaveLine,
   RiEyeLine,
+  RiFileTextLine,
 } from "react-icons/ri";
 
 const STATUS_BADGE = { approved: "ok", reviewed: "info", revision: "warn", pending: "neutral" };
@@ -134,6 +136,17 @@ export default function LessonPlansPage() {
     } catch (e) { toast.error(e.message); }
   };
 
+  // Save a single plan to the user's device as a Word (.docx) file that mirrors
+  // the printable LessonPlanDoc layout.
+  const downloadDocx = async (plan) => {
+    try {
+      await exportLessonPlanToDocx(plan, { name: "Jeshurun Montessori International School", location: "Abuja-Ode · Jebba-Oko · Oyo State", logo: "/logo.jpg" });
+      toast.success("Lesson plan saved as DOCX.");
+    } catch (e) {
+      toast.error("DOCX export failed: " + (e?.message || e));
+    }
+  };
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
@@ -203,6 +216,7 @@ export default function LessonPlansPage() {
                     <td>{r.updated_at ? new Date(r.updated_at).toLocaleDateString() : "—"}</td>
                     <td className="text-end">
                       <button className="ap-btn sm" title="Preview / Print" onClick={() => setPreview(r)}><RiEyeLine /></button>{" "}
+                      <button className="ap-btn sm" title="Download as Word (.docx)" onClick={() => downloadDocx(r)}><RiFileTextLine /></button>{" "}
                       <button className="ap-btn sm" title="Edit" onClick={() => openEdit(r)}><RiEditLine /></button>{" "}
                       <button className="ap-btn sm danger" title="Delete" onClick={() => remove(r)}><RiDeleteBinLine /></button>
                     </td>
@@ -297,6 +311,7 @@ export default function LessonPlansPage() {
             <b>Lesson Plan Preview</b>
             <div>
               <button className="ap-btn primary" onClick={() => window.print()}><RiPrinterLine /> Print / Save as PDF</button>
+              <button className="ap-btn" onClick={() => downloadDocx(preview)}><RiFileTextLine /> Save as DOCX</button>
               <button className="ap-btn" onClick={() => setPreview(null)}><RiCloseLine /> Close</button>
             </div>
           </div>

@@ -194,6 +194,16 @@ export default function Result() {
   const subjectScoped =
     !!scope && !scope.isGeneral && !isFormTeacherIn(studentClassFilter);
 
+  // A teacher is responsible for a class when they are in general/admin scope,
+  // the form (class) teacher of it, or a subject teacher assigned any subject
+  // in it. Used to keep the Result Progress panels scoped to their own classes
+  // instead of the whole school.
+  const isAssignedClass = (cls) =>
+    !scope ||
+    scope.isGeneral ||
+    isFormTeacherIn(cls) ||
+    (scope.subjectPairs || []).some((p) => normCls(p.class) === normCls(cls));
+
   // const router = useRouter(); // Unused
 
   useEffect(() => {
@@ -250,6 +260,16 @@ export default function Result() {
   // Check if the current user is a teacher
   const isTeacher = user && teacherAuth && teacherAuth.some && teacherAuth.some(auth => auth.email === user?.user_metadata?.email);
   const isDev = user && devAuth && devAuth.some && devAuth.some(auth => auth.email === user?.user_metadata?.email);
+
+  // Whether the signed-in user may run the class result actions (Preview, Result
+  // Progress, Export). In the staff portal any scoped teacher qualifies; the
+  // admin role-table checks are kept so the block also behaves correctly if this
+  // component is ever rendered for an admin/dev account.
+  const canManageResultActions =
+    !!scope ||
+    isTeacher ||
+    isDev ||
+    (userAuth && userAuth.some && userAuth.some((auth) => auth.email === user?.user_metadata?.email));
 
   // Get current user's email for audit trail
   const getCurrentUserEmail = () => {
@@ -553,7 +573,12 @@ export default function Result() {
           });
         });
 
-        const stats = Object.keys(byClass).map((className) => ({
+        const stats = Object.keys(byClass)
+          // Scope the progress panels to the classes this teacher is responsible
+          // for, so the chart and the completeness selector only surface their
+          // own classes rather than every class in the school.
+          .filter((className) => isAssignedClass(className))
+          .map((className) => ({
           className,
           ...byClass[className],
           students: byClass[className].students.sort((a, b) =>
@@ -571,7 +596,7 @@ export default function Result() {
     if (termFilter) {
       fetchClassStats();
     }
-  }, [termFilter, purpose]); // Refetch stats when the term or result type changes
+  }, [termFilter, purpose, scope]); // Refetch stats when the term/result type changes or once the teacher's assignment scope resolves
 
   // Derived data for the completion panel (bar chart + per-student progress bars)
   const activeStatsClass =
@@ -1715,7 +1740,7 @@ Number of Subjects: ${termSubjects.length}`;
               </>
             )}
           </button>
-          {(isTeacher || isDev || (userAuth && userAuth.some && userAuth.some(auth => auth.email === user?.user_metadata?.email))) && (
+          {canManageResultActions && (
             <>
               <button
                 className="res-btn amber"
