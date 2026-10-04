@@ -5,6 +5,7 @@ import { Modal, Button } from "react-bootstrap";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
 import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
+import { authorField, ownedByMe, assertOwnership } from "../utils/ownership.js";
 import { logAction } from "../api/auditLog.js";
 import { schoolSubjects } from "../utils/subjectUtils.js";
 import { toast } from "react-toastify";
@@ -138,12 +139,16 @@ export function makeAcademicsPage(config) {
         .limit(500)
         .then(({ data, error }) => {
           if (error) toast.error(`Could not load ${config.title.toLowerCase()}: ${error.message}`);
-          // defensive scope filter — only my classes (and my subjects when pair-scoped)
+          // Defensive scope filter — only my classes (and my subjects when
+          // pair-scoped) AND only the rows I authored. Two teachers assigned to
+          // the same class+subject each see just their own entries; anything a
+          // colleague or the admin created stays in the admin portal.
           const mine = (data || []).filter((r) =>
             inCurrentSession(r, scope?.session) &&
             classes.some((c) => normCls(c) === normCls(r.class)) &&
             (scope?.classTeacherClasses.some((c) => normCls(c) === normCls(r.class)) ||
-              scope?.subjectPairs.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject)))
+              scope?.subjectPairs.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject))) &&
+            ownedByMe(scope, config.table, r)
           );
           setRows(mine);
         })
@@ -172,7 +177,11 @@ export function makeAcademicsPage(config) {
       setEditing(null);
       setShow(true);
     };
-    const openEdit = (r) => { setForm({ ...r }); setEditing(r); setShow(true); };
+    const openEdit = (r) => {
+      const own = assertOwnership(scope, config.table, r);
+      if (!own.ok) { toast.warn(own.reason); return; }
+      setForm({ ...r }); setEditing(r); setShow(true);
+    };
     const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
     const onPickFile = async (key, file) => {
@@ -218,7 +227,17 @@ export function makeAcademicsPage(config) {
         const opts = subjectsFor(payload.class);
         payload.subject = opts.find((s) => normSub(s) === normSub(payload.subject)) || payload.subject;
       }
-      if (!editing) payload[config.authorField || "created_by"] = scope?.staff?.email;
+      // Attribute the record to the writer (jmis_notes → uploaded_by,
+      // jmis_assignments → created_by). The network guard refuses a payload
+      // naming another teacher, and refuses a new row with no author at all,
+      // so an account without an email fails loudly instead of storing a row
+      // nobody owns.
+      const authorKey = config.authorField || authorField(config.table);
+      if (editing) {
+        const owned = assertOwnership(scope, config.table, editing);
+        if (!owned.ok) { toast.warn(owned.reason); setSaving(false); return; }
+      }
+      payload[authorKey] = scope?.staff?.email || null;
       const { data, error } = editing
         ? await supabase.from(config.table).update(payload).eq("id", editing.id).select()
         : await supabase.from(config.table).insert([payload]).select();
@@ -237,6 +256,8 @@ export function makeAcademicsPage(config) {
     };
 
     const remove = async (r) => {
+      const own = assertOwnership(scope, config.table, r);
+      if (!own.ok) { toast.warn(own.reason); return; }
       if (!window.confirm(`Delete this entry for ${r.class}${r.subject ? " · " + r.subject : ""}?`)) return;
       const { error } = await supabase.from(config.table).delete().eq("id", r.id);
       if (error) { toast.error(error.message); return; }
@@ -281,6 +302,10 @@ export function makeAcademicsPage(config) {
           </select>
           <button className="ap-btn" onClick={load}><RiRefreshLine /> Refresh</button>
         </div>
+
+        <p className="ap-hint ap-owned-note">
+          Only the {config.title.toLowerCase()} you created are listed here — a colleague's entry for the same class and subject stays in their own view.
+        </p>
 
         <div className="ap-card">
           {loading ? (

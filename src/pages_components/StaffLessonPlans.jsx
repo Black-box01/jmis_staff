@@ -6,9 +6,11 @@ import { toast } from "react-toastify";
 import { StaffContext } from "../components/StaffShell.jsx";
 import { useScopedOptions, TERMS } from "./AcademicsKit.jsx";
 import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
+import { ownedByMe, assertOwnership } from "../utils/ownership.js";
 import { logAction } from "../api/auditLog.js";
 import { supabase } from "../supabaseClient.js";
 import {
+  TABLE,
   emptyPlan,
   listPlans,
   savePlan,
@@ -51,11 +53,14 @@ export default function LessonPlansPage() {
     setLoading(true);
     listPlans()
       .then((data) => {
+        // My classes/subjects AND only the plans I submitted — another teacher's
+        // plan for the same pair stays out of this list (and out of reach).
         const mine = (data || []).filter((r) =>
           inCurrentSession(r, scope?.session) &&
           classes.some((c) => normCls(c) === normCls(r.class)) &&
           (scope?.classTeacherClasses?.some((c) => normCls(c) === normCls(r.class)) ||
-            scope?.subjectPairs?.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject)))
+            scope?.subjectPairs?.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject))) &&
+          ownedByMe(scope, TABLE, r)
         );
         setRows(mine);
       })
@@ -79,7 +84,11 @@ export default function LessonPlansPage() {
     setEditing(null);
     setShowForm(true);
   };
-  const openEdit = (r) => { setForm({ ...emptyPlan(), ...r }); setEditing(r); setShowForm(true); };
+  const openEdit = (r) => {
+    const own = assertOwnership(scope, TABLE, r);
+    if (!own.ok) { toast.warn(own.reason); return; }
+    setForm({ ...emptyPlan(), ...r }); setEditing(r); setShowForm(true);
+  };
 
   const validate = () => {
     if (!form.class) return "Select a class.";
@@ -114,6 +123,8 @@ export default function LessonPlansPage() {
   };
 
   const remove = async (r) => {
+    const own = assertOwnership(scope, TABLE, r);
+    if (!own.ok) { toast.warn(own.reason); return; }
     if (!window.confirm(`Delete this lesson plan for ${r.class} · ${r.subject}?`)) return;
     try {
       await deletePlan(r.id);
@@ -160,6 +171,10 @@ export default function LessonPlansPage() {
         </select>
         <button className="ap-btn" onClick={load}><RiRefreshLine /> Refresh</button>
       </div>
+
+      <p className="ap-hint ap-owned-note">
+        Only the lesson plans you submitted are listed here — a colleague&rsquo;s plan for the same class and subject stays in their own view.
+      </p>
 
       <div className="ap-card">
         {loading ? (

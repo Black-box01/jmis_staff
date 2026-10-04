@@ -47,6 +47,14 @@
   margin: 4px 0 0;
 }
 
+/* Note under the filter bar: the bank only lists this teacher's own sets. */
+.cbtq-owned {
+  font-size: 13px;
+  font-style: italic;
+  color: var(--text-secondary, #888);
+  margin: 0 0 14px;
+}
+
 .cbtq-pills {
   display: flex;
   gap: 8px;

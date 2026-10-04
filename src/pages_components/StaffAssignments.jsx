@@ -7,6 +7,7 @@ import { makeAcademicsPage } from "./AcademicsKit.jsx";
 // Homework / assessments / projects per class+subject.
 const AssignmentsPage = makeAcademicsPage({
   table: "jmis_assignments",
+  authorField: "created_by",
   title: "Assignments",
   icon: RiFileTextLine,
   blurb: "Give homework, assessments or projects with a due date. Students see them in their portal.",

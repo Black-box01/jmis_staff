@@ -31,7 +31,7 @@ export function installWriteGuard() {
       // shell only renders guarded pages once scope exists.
       const builder = original.call(this, rows, options);
       if (activeScope && builder) {
-        const check = guardWrite(activeScope, this?.url, rows);
+        const check = guardWrite(activeScope, this?.url, rows, method);
         if (!check.ok) {
           toast.error(check.reason || "This action is outside your class/subject assignment.");
           // Keep the builder chainable (.eq/.then still work) but resolve it

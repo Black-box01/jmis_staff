@@ -721,6 +721,12 @@ textarea.ap-input {
   color: var(--text-secondary, #6b7280);
 }
 
+/* Ownership note under the academic toolbars: this list only ever shows the
+   records the signed-in teacher created. */
+.ap-owned-note {
+  margin: 0 0 10px;
+}
+
 .ap-divider {
   height: 1px;
   background: var(--card-border, #e5e7eb);

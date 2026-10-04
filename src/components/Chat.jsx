@@ -6,6 +6,7 @@ import {
   RiAddLine, RiSearchLine, RiSendPlaneFill, RiAttachment2, RiCloseLine,
   RiEdit2Line, RiDeleteBin6Line, RiReplyLine, RiFileLine, RiImageLine,
   RiCustomerService2Line, RiChatOffLine, RiArrowGoBackLine, RiMessage2Line, RiGroupLine,
+  RiMoreFill,
 } from "react-icons/ri";
 import {
   listConversations, getMessages, sendMessage, editMessage, deleteMessage,
@@ -38,6 +39,8 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
   const [filter, setFilter] = useState("");
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState(null);
+  const [menuFor, setMenuFor] = useState(null);   // message whose options menu is open
+  const [confirmDel, setConfirmDel] = useState(null); // message pending delete confirmation
   const [editId, setEditId] = useState(null);
   const [editText, setEditText] = useState("");
   const [pending, setPending] = useState(null); // { uploading, result }
@@ -66,7 +69,8 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
   }, []);
 
   useEffect(() => {
-    if (!active) { setMsgs([]); return; }
+    if (!active) { setMsgs([]); setMenuFor(null); return; }
+    setMenuFor(null);
     let alive = true;
     setLoadingMsgs(true);
     getMessages(active.id).then((m) => { if (alive) { setMsgs(m); setLoadingMsgs(false); } })
@@ -132,9 +136,9 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
     catch (e) { toast.error(e.message || "Could not edit"); }
   };
 
+  // Called from the in-app confirmation modal, so no window.confirm here.
   const onDelete = async (id) => {
-    if (!window.confirm("Delete this message?")) return;
-    try { await deleteMessage(id); setMsgs((m) => m.map((x) => x.id === id ? { ...x, deleted: true, body: "", attachment_url: null } : x)); }
+    try { await deleteMessage(id); setMsgs((m) => m.map((x) => x.id === id ? { ...x, deleted: true, body: "", attachment_url: null } : x)); setConfirmDel(null); toast.success("Message deleted"); }
     catch (e) { toast.error(e.message || "Could not delete"); }
   };
 
@@ -235,6 +239,12 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
                     <React.Fragment key={m.id}>
                       {showDay && <div className="chat-day">{dayLabel(m.created_at)}</div>}
                       <div className={"chat-row" + (own ? " own" : "")}>
+                        {/* Options trigger: left of my bubbles, right of theirs — one
+                            big tap target instead of the tiny hover icon strip */}
+                        {own && !m.deleted && (
+                          <button className="chat-menu-btn" title="Message options" aria-label="Message options"
+                            onClick={() => setMenuFor(menuFor?.id === m.id ? null : m)}><RiMoreFill /></button>
+                        )}
                         <div className={"chat-bubble" + (m.deleted ? " deleted" : "")}>
                           {!own && m.sender_name && <div className="sender">{m.sender_name}</div>}
                           {quoted && !m.deleted && (
@@ -255,19 +265,42 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
                           <div className="chat-meta">
                             {time(m.created_at)}{m.edited_at && !m.deleted ? " · edited" : ""}
                           </div>
-                          {!m.deleted && (
-                            <div className="chat-actions">
-                              <button className="chat-act" title="Reply" onClick={() => { setReplyTo(m); autoGrow(); taRef.current?.focus(); }}><RiReplyLine /></button>
-                              {m.body && <button className="chat-act" title="Copy" onClick={() => onCopy(m.body)}><RiFileLine /></button>}
-                              {m.sender_key === me.key && m.body && (
-                                <button className="chat-act" title="Edit" onClick={() => { setEditId(m.id); setEditText(m.body); }}><RiEdit2Line /></button>
+                        </div>
+                        {!own && !m.deleted && (
+                          <button className="chat-menu-btn" title="Message options" aria-label="Message options"
+                            onClick={() => setMenuFor(menuFor?.id === m.id ? null : m)}><RiMoreFill /></button>
+                        )}
+                        {/* Custom options menu, anchored to the message */}
+                        {menuFor?.id === m.id && (
+                          <>
+                            <div className="chat-menu-backdrop" onClick={() => setMenuFor(null)} />
+                            <div className={"chat-menu-pop" + (i < 3 ? " down" : "")} role="menu">
+                              <button className="chat-menu-opt" role="menuitem"
+                                onClick={() => { setMenuFor(null); setReplyTo(m); autoGrow(); taRef.current?.focus(); }}>
+                                <RiReplyLine /> Reply
+                              </button>
+                              {m.body && (
+                                <button className="chat-menu-opt" role="menuitem"
+                                  onClick={() => { setMenuFor(null); onCopy(m.body); }}>
+                                  <RiFileLine /> Copy
+                                </button>
                               )}
-                              {m.sender_key === me.key && (
-                                <button className="chat-act" title="Delete" onClick={() => onDelete(m.id)}><RiDeleteBin6Line /></button>
+                              {/* sender-only actions: received messages show Reply + Copy only */}
+                              {own && m.body && (
+                                <button className="chat-menu-opt" role="menuitem"
+                                  onClick={() => { setMenuFor(null); setEditId(m.id); setEditText(m.body); }}>
+                                  <RiEdit2Line /> Edit
+                                </button>
+                              )}
+                              {own && (
+                                <button className="chat-menu-opt danger" role="menuitem"
+                                  onClick={() => { setMenuFor(null); setConfirmDel(m); }}>
+                                  <RiDeleteBin6Line /> Delete
+                                </button>
                               )}
                             </div>
-                          )}
-                        </div>
+                          </>
+                        )}
                       </div>
                     </React.Fragment>
                   );
@@ -300,6 +333,24 @@ export default function Chat({ me, listFilter, loadContacts, getPeer, placeholde
           )}
         </div>
       </div>
+
+      {/* ---------- delete message confirmation ---------- */}
+      {confirmDel && (
+        <div className="chat-modal-overlay" onClick={() => setConfirmDel(null)}>
+          <div className="chat-modal" style={{ maxWidth: 380 }} onClick={(e) => e.stopPropagation()}>
+            <div className="chat-modal-head"><b>Delete message</b><button className="chat-act" onClick={() => setConfirmDel(null)}><RiCloseLine /></button></div>
+            <div className="chat-modal-body">
+              <p style={{ margin: 0, fontSize: ".9rem", color: "var(--text-secondary,#6b7280)" }}>
+                This removes the message for everyone in this chat. This cannot be undone.
+              </p>
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}>
+                <button className="ap-btn ghost" onClick={() => setConfirmDel(null)}>Cancel</button>
+                <button className="ap-btn red" onClick={() => onDelete(confirmDel.id)}><RiDeleteBin6Line /> Delete</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ---------- new chat / contacts picker ---------- */}
       {picker && (

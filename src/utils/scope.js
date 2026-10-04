@@ -6,6 +6,7 @@
 //   no assignments      → "general staff" mode: profile/announcements only
 
 import { supabase } from "../supabaseClient.js";
+import { authorField } from "./ownership.js";
 
 const STAFF_COLS =
   "id, name, staff_no, sex, designation, department, email, phone, address, class_assigned, subjects, profile_pic, status, auth_user_id";
@@ -124,9 +125,44 @@ export function inCurrentSession(row, session) {
   return s === session;
 }
 
+// Subject-level integrity for result writes.
+//
+// guardWrite() is synchronous (writeGuard patches the builder before the
+// request fires) so it cannot diff an incoming jmis_result row against the
+// stored one to see which subjects actually changed. Instead it enforces the
+// CLASS here, and Result.jsx does the merge-preserving save. This helper is
+// the explicit pre-flight the page calls BEFORE saving: given a class and the
+// list of subject names the teacher is about to write with a score, it returns
+// any subject that falls outside their assignment. Class teachers own the whole
+// class, so they are never blocked.
+export function resultSubjectGuard(scope, cls, subjectNames) {
+  const list = (subjectNames || []).filter(Boolean);
+  if (!scope || scope.isGeneral) {
+    return { ok: false, blocked: list, reason: "No class assignment — result editing is disabled." };
+  }
+  if (!cls || !scope.allClasses.some((c) => normCls(c) === normCls(cls))) {
+    return { ok: false, blocked: list, reason: `You may only edit results for your assigned classes (${scope.allClasses.join(", ")}).` };
+  }
+  const isFormTeacher = scope.classTeacherClasses.some((c) => normCls(c) === normCls(cls));
+  if (isFormTeacher) return { ok: true, blocked: [], reason: "" };
+  const allowed = scope.subjectPairs
+    .filter((p) => normCls(p.class) === normCls(cls))
+    .map((p) => p.subject);
+  const blocked = list.filter((s) => !allowed.some((a) => normSub(a) === normSub(s)));
+  if (blocked.length) {
+    return {
+      ok: false,
+      blocked,
+      reason: `You are not assigned ${blocked.join(", ")} for ${cls}. Your subjects in this class: ${allowed.join(", ") || "none"}.`,
+    };
+  }
+  return { ok: true, blocked: [], reason: "" };
+}
+
 // Defensive re-check for verbatim-copied pages (Result, CbtQuestions):
 // returns true when `scope` may write this row of `table`, plus a reason.
-export function guardWrite(scope, table, rows) {
+// `op` is the builder method ("insert" | "update" | "upsert") when known.
+export function guardWrite(scope, table, rows, op) {
   if (!scope || scope.isGeneral) return { ok: false, reason: "No class assignment — portal write access is disabled." };
   const email = String(scope.staff?.email || "").toLowerCase();
   const t = String(table || "").toLowerCase();
@@ -143,17 +179,44 @@ export function guardWrite(scope, table, rows) {
       (p) => normCls(p.class) === normCls(cls) && normSub(p.subject) === normSub(subject)
     );
   };
+  // A payload may never claim another teacher as the author, and a new
+  // notes/assignment/lesson-plan row must be attributed to the writer.
+  const authorOk = (row) => {
+    const field = authorField(t);
+    const owner = String(row?.[field] || "").trim().toLowerCase();
+    if (owner && owner !== email) {
+      return { ok: false, reason: `Only the teacher who created this entry can change it (${field} must be your own account).` };
+    }
+    if (!owner && op === "insert" && ["jmis_notes", "jmis_assignments", "jmis_lesson_plans"].includes(t)) {
+      return { ok: false, reason: `New entries must record their author in the ${field} column.` };
+    }
+    return { ok: true };
+  };
 
   for (const raw of list) {
     const row = raw || {};
     if (t === "jmis_auditlogs" || t === "jmis_staff_attendance") continue; // logging + own gate record
     if (t === "jmis_result") {
+      // Class-level only. Subject-level integrity is enforced by
+      // resultSubjectGuard() + the merge-preserving save in Result.jsx, because
+      // this synchronous guard cannot compare against the stored term array.
       const cls = row.studentClass ?? row.class;
-      if (!mayClass(cls)) return { ok: false, reason: `You may only upload results for your assigned classes (${scope.allClasses.join(", ")}).` };
+      if (!mayClass(cls)) {
+        return {
+          ok: false,
+          reason: `You may only upload results for your assigned classes (${scope.allClasses.join(", ")}).${
+            scope.classTeacherClasses.length
+              ? ` You are form teacher of: ${scope.classTeacherClasses.join(", ")}.`
+              : ""
+          }`,
+        };
+      }
     } else if (t.startsWith("jmis_cbt")) {
       if (!mayPair(row.class, row.subject)) {
         return { ok: false, reason: `You may only create CBT sessions for: ${scope.subjectPairs.map((p) => `${p.subject} (${p.class})`).join(", ") || scope.allClasses.join(", ")}.` };
       }
+      const a = authorOk(row);
+      if (!a.ok) return a;
     } else if (t === "jmis_announcements") {
       const aud = String(row.audience || "");
       const cls = aud.startsWith("class:") ? aud.slice(6) : null;
@@ -171,6 +234,8 @@ export function guardWrite(scope, table, rows) {
       if (!mayClass(row.class) || !subjectOk) {
         return { ok: false, reason: `This resource targets a class/subject outside your assignment (${row.class} · ${row.subject}).` };
       }
+      const a = authorOk(row);
+      if (!a.ok) return a;
     } else if (t === "jmis_attendance") {
       // class attendance — class teachers only
       if (!scope.classTeacherClasses.some((c) => normCls(c) === normCls(row.class))) {

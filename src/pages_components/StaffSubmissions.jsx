@@ -5,6 +5,7 @@ import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
 import { useScopedOptions } from "./AcademicsKit.jsx";
 import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
+import { ownedByMe } from "../utils/ownership.js";
 import { logAction } from "../api/auditLog.js";
 import { toast } from "react-toastify";
 import {
@@ -41,12 +42,15 @@ export default function StaffSubmissions() {
           .order("created_at", { ascending: false })
           .limit(500);
         if (e1) throw e1;
-        // defensive scope filter — only my classes/subjects (same as AcademicsKit)
+        // Defensive scope filter — my classes/subjects AND only the assignments
+        // I posted, so submissions to a colleague's (or the admin's) assignment
+        // do not land in my inbox.
         const mine = (asg || []).filter((r) =>
           inCurrentSession(r, scope?.session) &&
           classes.some((c) => normCls(c) === normCls(r.class)) &&
           (scope?.classTeacherClasses.some((c) => normCls(c) === normCls(r.class)) ||
-            scope?.subjectPairs.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject)))
+            scope?.subjectPairs.some((p) => normCls(p.class) === normCls(r.class) && normSub(p.subject) === normSub(r.subject))) &&
+          ownedByMe(scope, "jmis_assignments", r)
         );
         setAssignments(mine);
         if (!mine.length) { setSubs([]); return; }

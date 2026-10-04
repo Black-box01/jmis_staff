@@ -10,6 +10,8 @@ import Modal from 'react-bootstrap/Modal';
 import { sendEmailNotification } from '../api/emailNotificationService';
 import { logAction } from '../api/auditLog';
 import { schoolSubjects } from '../utils/subjectUtils';
+import { normCls, normSub } from '../utils/scope.js';
+import { ownedByMe, assertOwnership, withAuthor } from '../utils/ownership.js';
 import {
   RiAddLine,
   RiDownloadLine,
@@ -59,6 +61,11 @@ const SESSION_TYPES = {
   essay: { label: 'Essay', icon: RiFileTextLine },
 };
 
+// The three session types live in three separate tables; ownership is keyed by
+// table so a set is always matched against the row it came from.
+const tableForSession = (t) =>
+  t === 'completion' ? 'jmis_cbt_completion' : t === 'essay' ? 'jmis_cbt_essay' : 'jmis_cbtQuestions';
+
 // testing
 
 const CbtQuestions = () => {
@@ -99,6 +106,21 @@ const CbtQuestions = () => {
   // Get current user's email for audit trail
   const getCurrentUserEmail = () => {
     return user?.user_metadata?.email || 'Unknown User';
+  };
+
+  // Email used to sign records: the staff row is authoritative, the auth
+  // session is the fallback.
+  const getMyEmail = () => String(scope?.staff?.email || user?.email || user?.user_metadata?.email || '').trim();
+
+  // Class + subject pair check for the list (mirrors guardWrite's mayPair).
+  const maySeePair = (cls, subject) => {
+    if (!scope) return false;
+    const c = normCls(cls);
+    if (!scope.allClasses.some((x) => normCls(x) === c)) return false;
+    if (scope.classTeacherClasses.some((x) => normCls(x) === c)) return true;
+    return scope.subjectPairs.some(
+      (p) => normCls(p.class) === c && normSub(p.subject) === normSub(subject)
+    );
   };
 
   // Resolve the acting user's role for audit logging
@@ -146,7 +168,16 @@ const CbtQuestions = () => {
         ...essayWithSession
       ];
 
-      setCbtQuestions(allQuestions);
+      // Only my class/subject pairs AND only the sets I authored. Another
+      // teacher's (or the admin's) set for the same pair never reaches this
+      // list, so it cannot be opened, edited or deleted from here. created_by
+      // is absent until the optional CBT SQL is applied, in which case the
+      // pair check above still keeps the page usable.
+      const mine = allQuestions.filter(
+        (q) => maySeePair(q.class, q.subject) && ownedByMe(scope, tableForSession(q.sessionType), q)
+      );
+
+      setCbtQuestions(mine);
     } catch (error) {
       console.error('Error fetching CBT questions:', error);
       toast.error("Failed to fetch CBT questions. Please try again.");
@@ -200,6 +231,13 @@ const CbtQuestions = () => {
     
     initializeData();
   }, []);
+
+  // The list is scope-driven, so refresh it whenever the assignment scope
+  // resolves or changes (sign-in as another teacher, admin edits assignments).
+  useEffect(() => {
+    if (scope) fetchCbtQuestions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope]);
 
   // Scroll to top when cbtQuestions changes
   useEffect(() => {
@@ -513,6 +551,9 @@ const CbtQuestions = () => {
   };
 
   const handleEditQuestion = (question) => {
+    // Only the teacher who created a set may open it for editing.
+    const own = assertOwnership(scope, tableForSession(question.sessionType), question);
+    if (!own.ok) { toast.warn(own.reason); return; }
     setIsEditing(true);
     setCurrentQuestionId(question.id);
     setQuestionsData(question.questions);
@@ -534,13 +575,17 @@ const CbtQuestions = () => {
       toast.error("Question not found.");
       return;
     }
-    
+
     // Determine table based on session type
     const targetTable = questionToDelete.sessionType === 'objective' 
       ? 'jmis_cbtQuestions' 
       : questionToDelete.sessionType === 'completion' 
         ? 'jmis_cbt_completion' 
         : 'jmis_cbt_essay';
+
+    // Ownership check before the delete: a colleague's set is untouchable here.
+    const own = assertOwnership(scope, targetTable, questionToDelete);
+    if (!own.ok) { toast.warn(own.reason); return; }
     
     // First, get the question details before deleting
     const { data: questionData, error: fetchError } = await supabase
@@ -626,8 +671,20 @@ Class: ${questionData.class}`;
         image: imageUrl,
       };
 
+      // Write back to the table the set actually came from, and only if I own
+      // it. (This path used to always target the objective table, which could
+      // touch a same-id row in another table.)
+      const rowToEdit = (cbtQuestions || []).find((q) => q.id === currentQuestionId);
+      if (!rowToEdit) {
+        toast.error("Question set not found — refresh the list and try again.");
+        return;
+      }
+      const editTable = tableForSession(rowToEdit.sessionType);
+      const own = assertOwnership(scope, editTable, rowToEdit);
+      if (!own.ok) { toast.warn(own.reason); return; }
+
       const { data, error } = await supabase
-        .from('jmis_cbtQuestions')
+        .from(editTable)
         .update(updateData)
         .eq('id', currentQuestionId);
       if (error) throw error;
@@ -751,9 +808,14 @@ ${questionsList}`;
         questions: questionsData,
       };
 
+      // Sign the set with the creating teacher (created_by) so that only this
+      // teacher sees and manages it afterwards. Skipped automatically on a
+      // table where the column has not been added yet.
+      const tagged = await withAuthor(targetTable, newQuestionData, getMyEmail());
+
       const { data, error } = await supabase
         .from(targetTable)
-        .insert([newQuestionData]);
+        .insert([tagged]);
 
       if (error) {
         throw error;
@@ -1127,6 +1189,10 @@ ${questionsList}`;
               <RiRefreshLine /> Clear Filters
             </button>
           </div>
+
+          <p className="cbtq-owned">
+            Only the question sets you uploaded for your assigned classes and subjects are listed here.
+          </p>
                 
           {/* Archive toggle and count — developer only */}
           {isDevUser && (
@@ -1192,7 +1258,7 @@ ${questionsList}`;
               <RiInboxLine />
               {showArchived
                 ? 'No archived question sets match the current filters.'
-                : 'No question sets found. Click "Add New Question Set" above to create one.'}
+                : 'You have not uploaded a question set for your classes yet. Click "Add New Question Set" to create one — only you can see and manage it.'}
             </div>
           ) : (
             <div className="cbtq-grid">

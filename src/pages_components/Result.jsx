@@ -4,6 +4,8 @@ import { supabase } from "../supabaseClient.js";
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { abbreviateSubject, getStandardRemarks, normalizeSubjectName, schoolSubjects } from '../utils/subjectUtils';
+import { useStaff } from "../components/StaffShell.jsx";
+import { normCls, normSub, resultSubjectGuard } from "../utils/scope.js";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
@@ -164,6 +166,33 @@ export default function Result() {
   const [exportScope, setExportScope] = useState('all');
   const [exportStudentName, setExportStudentName] = useState('');
   const [devAuth, setDevAuth] = useState([]);
+
+  // ---- assignment scope (see src/utils/scope.js) --------------------------
+  // A form (class) teacher owns every subject of a class; a subject teacher owns
+  // only the subjects the admin assigned them for that specific class. Results
+  // follow that split: the editable grid is filtered to their subjects, the
+  // whole-class fields (totals, remarks, traits, attendance) stay with the form
+  // teacher, and the save merges into the stored row so the other teachers'
+  // subjects are carried over untouched instead of being overwritten.
+  const scope = useStaff();
+  const isFormTeacherIn = (cls) =>
+    !!scope?.classTeacherClasses?.some((c) => normCls(c) === normCls(cls));
+  // null = every subject, [] = nothing assigned for that class
+  const ownedSubjectsIn = (cls) => {
+    if (!scope || scope.isGeneral || isFormTeacherIn(cls)) return null;
+    return (scope.subjectPairs || [])
+      .filter((p) => normCls(p.class) === normCls(cls))
+      .map((p) => p.subject);
+  };
+  const ownsSubjectIn = (cls, subject) => {
+    const owned = ownedSubjectsIn(cls);
+    return owned === null || owned.some((o) => normSub(o) === normSub(subject));
+  };
+  const ownsSubject = (subject) => ownsSubjectIn(studentClassFilter, subject);
+  // true only when the signed-in teacher is a SUBJECT teacher for the class
+  // currently selected — form teachers edit the whole class as before
+  const subjectScoped =
+    !!scope && !scope.isGeneral && !isFormTeacherIn(studentClassFilter);
 
   // const router = useRouter(); // Unused
 
@@ -494,8 +523,23 @@ export default function Result() {
           group.totalPupils += 1;
 
           const row = resultsByStudent[normName(student.name)];
-          const entries = (row && row[termKey]) || [];
-          const subjectCount = Math.max(getSubjectListForClass(student.class).length, entries.length, 1);
+          const allEntries = (row && row[termKey]) || [];
+          // Completeness is measured against the subjects this teacher owns in
+          // that class (null = the whole subject list for a form teacher), so a
+          // Mathematics teacher is not shown as 1/21 done.
+          const ownedForClass = ownedSubjectsIn(student.class);
+          // [] means the teacher owns nothing in that class (it is not part of
+          // their assignment at all) — keep the full class view rather than
+          // showing a misleading 0/1.
+          const scoped = ownedForClass && ownedForClass.length ? ownedForClass : null;
+          const entries = scoped
+            ? allEntries.filter((e) => ownsSubjectIn(student.class, e.subjectName))
+            : allEntries;
+          const subjectCount = Math.max(
+            (scoped || getSubjectListForClass(student.class)).length,
+            entries.length,
+            1
+          );
           const scoredCount = entries.filter((e) => resultEntryHasScore(e, isMidterm)).length;
           const recorded = entries.length > 0;
           if (recorded) group.resultsUploaded += 1;
@@ -703,9 +747,12 @@ export default function Result() {
             const resultSubjectNames = termSpecificSubjects.map((sub) => sub.subjectName);
             const mergedSubjects = [...new Set([...defaultSubjects, ...resultSubjectNames])];
             
-            setSubjects(mergedSubjects);
+            // Form teachers keep every subject; subject teachers only their own
+            const scopedSubjects = subjectScoped ? mergedSubjects.filter(ownsSubject) : mergedSubjects;
 
-            const newScores = mergedSubjects.reduce((acc, subjectName) => {
+            setSubjects(scopedSubjects);
+
+            const newScores = scopedSubjects.reduce((acc, subjectName) => {
               const subject = termSpecificSubjects.find(s => s.subjectName === subjectName);
 
               if (subject) {
@@ -849,9 +896,12 @@ export default function Result() {
             const resultSubjectNames = termSpecificSubjects.map((sub) => sub.subjectName);
             const mergedSubjects = [...new Set([...defaultSubjects, ...resultSubjectNames])];
             
-            setSubjects(mergedSubjects);
+            // Form teachers keep every subject; subject teachers only their own
+            const scopedSubjects = subjectScoped ? mergedSubjects.filter(ownsSubject) : mergedSubjects;
 
-            const newScores = mergedSubjects.reduce((acc, subjectName) => {
+            setSubjects(scopedSubjects);
+
+            const newScores = scopedSubjects.reduce((acc, subjectName) => {
               const subject = termSpecificSubjects.find(s => s.subjectName === subjectName);
 
               if (subject) {
@@ -985,7 +1035,9 @@ export default function Result() {
     else if (classKey.includes("year8")) classKey = "year8";
     else if (classKey.includes("year9")) classKey = "year9";
 
-    const newSubjects = schoolSubjects[classKey] || [];
+    const allSubjects = schoolSubjects[classKey] || [];
+    // A subject teacher only edits the subjects assigned to them for this class
+    const newSubjects = subjectScoped ? allSubjects.filter(ownsSubject) : allSubjects;
     setSubjects(newSubjects);
 
     const classLevelGroup = getClassLevelGroup(classKey);
@@ -1261,10 +1313,37 @@ export default function Result() {
             remark: remarkToSave,
             midtermScore: subjectScores.midtermScore ?? "", // Keep existing if needed
             midtermGrade: calculateMidtermGrade(subjectScores.midtermScore) // Keep existing if needed
-          }; 
+          };
       }
     });
-
+    
+    // ---- scope enforcement --------------------------------------------------
+    // `termSubjectsToUpload` only ever holds the subjects this teacher owns (the
+    // editable grid was filtered above), so this is a pre-flight check that
+    // nothing outside the assignment is being written.
+    const guard = resultSubjectGuard(scope, studentClass, termSubjectsToUpload.map((s) => s.subjectName));
+    if (!guard.ok) {
+      toast.error(guard.reason);
+      setIsUploading(false);
+      return;
+    }
+    
+    // Merge into the stored term array so the other teachers' subject rows
+    // survive: rebuild each owned entry in place, then append owned subjects
+    // that were not stored yet.
+    const storedTermSubjects = (termSubjects && termSubjects[termKey]) || [];
+    const mergedTermSubjects = storedTermSubjects.map((entry) => {
+      if (!ownsSubjectIn(studentClass, entry.subjectName)) return entry;
+      const rebuilt = termSubjectsToUpload.find(
+        (s) => normSub(s.subjectName) === normSub(entry.subjectName)
+      );
+      return rebuilt || entry;
+    });
+    const notStoredYet = termSubjectsToUpload.filter(
+      (s) => !storedTermSubjects.some((e) => normSub(e.subjectName) === normSub(s.subjectName))
+    );
+    const termSubjectsWritten = [...mergedTermSubjects, ...notStoredYet];
+    
     const overallKey =
       termFilter === "1st term"
         ? "overall1st"
@@ -1320,17 +1399,25 @@ export default function Result() {
       studentClass: studentClass, // Use the correct class name from studentIdMap
       // Preserve data for other terms when updating
       ...(fetchedResultId && {
-        term1Subjects: (termFilter === "1st term") ? termSubjectsToUpload : (termSubjects.term1Subjects || []),
-        term2Subjects: (termFilter === "2nd term") ? termSubjectsToUpload : (termSubjects.term2Subjects || []),
-        term3Subjects: (termFilter === "3rd term") ? termSubjectsToUpload : (termSubjects.term3Subjects || []),
-        overall1st: (termFilter === "1st term") ? termOverallToUpload : (termSubjects.overall1st || {}),
-        overall2nd: (termFilter === "2nd term") ? termOverallToUpload : (termSubjects.overall2nd || {}),
-        overall3rd: (termFilter === "3rd term") ? termOverallToUpload : (termSubjects.overall3rd || {}),
+        term1Subjects: (termFilter === "1st term") ? termSubjectsWritten : (termSubjects.term1Subjects || []),
+        term2Subjects: (termFilter === "2nd term") ? termSubjectsWritten : (termSubjects.term2Subjects || []),
+        term3Subjects: (termFilter === "3rd term") ? termSubjectsWritten : (termSubjects.term3Subjects || []),
+        // Class-wide aggregates stay with the form teacher: a subject teacher's
+        // save must preserve them, never recompute them from a few subjects.
+        overall1st: (termFilter === "1st term")
+          ? (subjectScoped ? (termSubjects.overall1st || {}) : termOverallToUpload)
+          : (termSubjects.overall1st || {}),
+        overall2nd: (termFilter === "2nd term")
+          ? (subjectScoped ? (termSubjects.overall2nd || {}) : termOverallToUpload)
+          : (termSubjects.overall2nd || {}),
+        overall3rd: (termFilter === "3rd term")
+          ? (subjectScoped ? (termSubjects.overall3rd || {}) : termOverallToUpload)
+          : (termSubjects.overall3rd || {}),
       }),
       // If creating new record, only set data for current term
       ...(!fetchedResultId && {
-        [termKey]: termSubjectsToUpload,
-        [overallKey]: termOverallToUpload,
+        [termKey]: termSubjectsWritten,
+        [overallKey]: subjectScoped ? (termSubjects[overallKey] || {}) : termOverallToUpload,
       }),
       token
     }
@@ -1366,7 +1453,7 @@ export default function Result() {
 Student Name: ${selectedStudent}
 Class: ${studentClass}
 Term: ${termFilter}
-Number of Subjects: ${subjects.length}
+Number of Subjects: ${termSubjectsToUpload.length} of ${termSubjectsWritten.length} in the record
 
 Updated Scores:
 ${detailedScores}`;
@@ -1383,7 +1470,7 @@ ${detailedScores}`;
           action: "result_update",
           targetTable: "jmis_result",
           recordId: fetchedResultId,
-          details: { studentName: selectedStudent, class: studentClass, term: termFilter, subjects: subjects.length },
+          details: { studentName: selectedStudent, class: studentClass, term: termFilter, editedSubjects: termSubjectsToUpload.length, totalSubjects: termSubjectsWritten.length },
         });
       } else {
         // Create new record
@@ -1412,7 +1499,7 @@ ${detailedScores}`;
 Student Name: ${selectedStudent}
 Class: ${studentClass}
 Term: ${termFilter}
-Number of Subjects: ${subjects.length}
+Number of Subjects: ${termSubjectsToUpload.length} of ${termSubjectsWritten.length} in the record
 
 Scores:
 ${detailedScores}`;
@@ -1428,7 +1515,7 @@ ${detailedScores}`;
           role: getAuditRole(),
           action: "result_upload",
           targetTable: "jmis_result",
-          details: { studentName: selectedStudent, class: studentClass, term: termFilter, subjects: subjects.length },
+          details: { studentName: selectedStudent, class: studentClass, term: termFilter, editedSubjects: termSubjectsToUpload.length, totalSubjects: termSubjectsWritten.length },
         });
       }
     } catch (err) {
@@ -2013,9 +2100,16 @@ Number of Subjects: ${termSubjects.length}`;
         </table>
           </div>
           {subjects.length === 0 && (
-            <div className="res-empty">Select a class to load its subjects.</div>
+            <div className="res-empty">
+              {subjectScoped
+                ? `You have no subject assigned for ${studentClassFilter || "this class"} — ask the administrator to assign you one under Staff Assignments.`
+                : "Select a class to load its subjects."}
+            </div>
           )}
         </div>
+        {/* Whole-class fields: totals, remarks, traits and attendance belong to
+            the form teacher, so a subject teacher never sees these inputs. */}
+        {!subjectScoped && (
         <div className="res-card res-overall mt-4">
           <div className="res-card-head"><RiAwardLine /> Overall Summary</div>
           <div className="res-overall-tops">
@@ -2263,6 +2357,7 @@ Number of Subjects: ${termSubjects.length}`;
     )}
   </div>
 </div>
+        )}
         <Modal show={showPreviewModal} onHide={handleClosePreviewModal} size="xl" centered contentClassName="res-modal-content">
           <div className="res-modal-head">
             <div className="t"><RiEyeLine /> Result Preview</div>
