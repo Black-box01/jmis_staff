@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
+import { useSearchParams } from "next/navigation";
 import { supabase } from "../supabaseClient.js";
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { abbreviateSubject, getStandardRemarks, normalizeSubjectName, schoolSubjects } from '../utils/subjectUtils';
 import { useStaff } from "../components/StaffShell.jsx";
-import { normCls, normSub, resultSubjectGuard } from "../utils/scope.js";
+import { normCls, normSub, resultSubjectGuard, whereClassIn } from "../utils/scope.js";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
@@ -70,18 +71,25 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
 // Predefined subjects for each class category
 // schoolSubjects are imported from subjectUtils.js
 
-// Function to determine class level group - now using primary grading for all levels including early years
+// Function to determine class level group - now using primary grading for all
+// levels including early years. The year number is parsed, not matched by
+// substring, so Year 10-12 stay secondary instead of collapsing onto "year1".
 const getClassLevelGroup = (classKey) => {
-  const lowerClassKey = classKey.toLowerCase();
-  if (lowerClassKey.includes("pre-nursery") || lowerClassKey.includes("nursery") || lowerClassKey.includes("creche")) {
-    return "primary"; // Use primary grading for early years
-  } else if (lowerClassKey.includes("year1") || lowerClassKey.includes("year2") || lowerClassKey.includes("year3") || 
-             lowerClassKey.includes("year4") || lowerClassKey.includes("year5") || lowerClassKey.includes("year6")) {
-    return "primary";
-  } else if (lowerClassKey.includes("year7") || lowerClassKey.includes("year8") || lowerClassKey.includes("year9")) {
-    return "secondary";
-  }
-  return "primary"; // default
+  const lowerClassKey = String(classKey || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const m = lowerClassKey.match(/year(\d+)/);
+  if (m) return Number(m[1]) >= 7 ? "secondary" : "primary";
+  return "primary"; // early years + default
+};
+
+// Map a class label to its schoolSubjects key ("Year 11"/"year11" → "year11").
+// Early years keep this page's long-standing behaviour of sharing the nursery
+// list, including pre-nursery.
+const subjectClassKey = (label) => {
+  const key = String(label || "").toLowerCase().replace(/\s+/g, "");
+  if (key.includes("creche")) return "creche";
+  if (key.includes("nursery")) return "nursery";
+  const m = key.match(/year(\d+)/);
+  return m ? `year${Number(m[1])}` : key;
 };
 
 // Resolve the subject list for a class label (used to measure result completeness)
@@ -106,6 +114,23 @@ const resultEntryHasScore = (entry, isMidterm) => {
   };
   if (isMidterm) return num(entry.midtermScore ?? entry.test) > 0;
   return num(entry.examination) > 0 || num(entry.test) > 0 || num(entry.project) > 0;
+};
+
+// Whole-school picker list (legacy no-space spellings). The page renders only
+// the teacher's assigned classes out of it — see scopedClassOptions below.
+const ALL_CLASS_OPTIONS = [
+  ...Array.from({ length: 1 }, (_, i) => `Creche`),
+  ...Array.from({ length: 2 }, (_, i) => `PreNursery${i + 1}`),
+  ...Array.from({ length: 2 }, (_, i) => `Nursery${i + 1}`),
+  ...Array.from({ length: 12 }, (_, i) => `Year${i + 1}`)
+];
+
+// Map an assignment label ("Year 5", "Nursery 1"…) to its spelling used by the
+// result/student tables ("Year5", "Nursery1"), or null when the teacher is
+// assigned a class the legacy list does not carry.
+const legacyClassOption = (label) => {
+  const n = normCls(label);
+  return ALL_CLASS_OPTIONS.find((x) => normCls(x) === n) || null;
 };
 
 // Main component: Handles student result entry, grading, and dynamic subject selection
@@ -189,6 +214,14 @@ export default function Result() {
     return owned === null || owned.some((o) => normSub(o) === normSub(subject));
   };
   const ownsSubject = (subject) => ownsSubjectIn(studentClassFilter, subject);
+  // Assigned subjects that the class's predefined list does not carry (legacy
+  // or extra labels the admin ticked). A subject teacher must still get a row
+  // for them, otherwise their only editable subject can disappear.
+  const extraOwnedSubjects = (cls, list) => {
+    const owned = ownedSubjectsIn(cls);
+    if (owned === null) return [];
+    return owned.filter((o) => o && !list.some((s) => normSub(s) === normSub(o)));
+  };
   // true only when the signed-in teacher is a SUBJECT teacher for the class
   // currently selected — form teachers edit the whole class as before
   const subjectScoped =
@@ -296,17 +329,27 @@ export default function Result() {
           return;
         }
         query = query.ilike('studentName', `%${exportStudentName}%`);
+        // Names can repeat across classes — pin the row to the class picked in
+        // the modal so only that pupil's record is exported.
+        if (exportClass) query = whereClassIn(query, 'studentClass', [exportClass]);
       }
 
       const { data, error } = await query;
       if (error) throw error;
 
-      if (!data || data.length === 0) {
+      // Defensive: never export rows for classes outside this teacher's
+      // assignment ("all" scope included) — keeps the file form-scope honest.
+      let rows = data || [];
+      if (scope && !scope.isGeneral) {
+        rows = rows.filter((r) => isAssignedClass(r.studentClass));
+      }
+
+      if (rows.length === 0) {
         toast.info("No data found to export");
         return;
       }
 
-      const processedData = data.map(record => {
+      const processedData = rows.map(record => {
          let termKey = 'term1Subjects';
          let overall = record.overall1st || {};
 
@@ -362,11 +405,85 @@ export default function Result() {
   // Button activity state for 'Upload Results'
   const isUploadButtonDisabled = !selectedStudent || !studentClassFilter || !termFilter;
 
+  // Class picker: only the classes this teacher is assigned to (form-teacher
+  // classes + classes where they teach a subject), in the legacy spelling the
+  // data tables use. General staff never reach the page (ScopeGate), so
+  // allClasses is always populated here.
+  const scopedClassOptions = React.useMemo(() => {
+    if (!scope) return [];
+    return ALL_CLASS_OPTIONS.filter((x) =>
+      (scope.allClasses || []).some((c) => normCls(c) === normCls(x))
+    );
+  }, [scope]);
+
+  // Prune a stale selection if the teacher's assignment changed mid-session
+  // (assignment edited while logged in) so the picker can't keep an
+  // out-of-scope class loaded.
+  useEffect(() => {
+    if (!scope || !studentClassFilter) return;
+    if (!scopedClassOptions.some((x) => normCls(x) === normCls(studentClassFilter))) {
+      setStudentClassFilter("");
+      setSubjects([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedClassOptions]);
+
+  // The datalist is driven by the SELECTED class, not the whole school: a
+  // teacher may only pick pupils from one of their classes. No class chosen →
+  // empty list (the placeholder tells them to pick a class first).
+  const pickerStudents = React.useMemo(() => {
+    if (!studentClassFilter) return [];
+    return Object.keys(studentIdMap).filter(
+      (name) => normCls(studentIdMap[name]?.class || "") === normCls(studentClassFilter)
+    );
+  }, [studentIdMap, studentClassFilter]);
+
+  // Export modal: the class an individual export is limited to. Defaults to the
+  // class picked on the toolbar; the datalist below only ever offers pupils of
+  // this class and handleExport filters the query by it.
+  const [exportClass, setExportClass] = useState("");
+  const [exportClassTouched, setExportClassTouched] = useState(false);
+  const seedRef = useRef(false); // ?class= / ?subject= deep link applied only once
+  // One-shot row highlight for the subject carried by the deep link.
+  const [focusSubject, setFocusSubject] = useState("");
+  useEffect(() => {
+    // Follow the toolbar selection unless the teacher picked a different class
+    // inside the modal (and fall back to their first assigned class).
+    if (exportClassTouched) return;
+    const next =
+      studentClassFilter && scopedClassOptions.some((x) => normCls(x) === normCls(studentClassFilter))
+        ? studentClassFilter
+        : scopedClassOptions[0] || "";
+    if (next) setExportClass(next);
+  }, [studentClassFilter, scopedClassOptions, exportClassTouched]);
+  // Built from the whole (already scoped) student map rather than
+  // pickerStudents, so the list stays correct when the modal class differs
+  // from the toolbar selection.
+  const exportClassStudents = React.useMemo(() => {
+    if (!exportClass) return [];
+    return Object.keys(studentIdMap).filter(
+      (name) => normCls(studentIdMap[name]?.class || "") === normCls(exportClass)
+    );
+  }, [studentIdMap, exportClass]);
+
   // Fetch user data and student names along with IDs
+  // (re-runs when the teacher's assigned classes change — keyed on the labels,
+  // not the scope object, which the shell recreates on every render)
+  const scopeClassKey = (scope?.allClasses || []).join("|");
   useEffect(() => {
     const fetchStudents = async () => {
       try {
-        const { data, error } = await supabase.from("jmis_student").select("id, name, class");
+        // Scoped: only students in the teacher's assigned classes (fetched
+        // across label spellings). Before scope resolves there is nothing to
+        // fetch — the effect re-runs once `scope` lands.
+        if (!scope) return;
+        if (!(scope.allClasses || []).length) return;
+        // Narrowed to this teacher's classes across the label spellings; a
+        // general-scope account (never reachable through ScopeGate) keeps the
+        // whole-school list.
+        const { data, error } = await (scope.isGeneral
+          ? supabase.from("jmis_student").select("id, name, class")
+          : whereClassIn(supabase.from("jmis_student").select("id, name, class"), "class", scope.allClasses));
         if (error) throw error;
 
         const sortedStudents = data.map((student) => student.name).sort();
@@ -387,7 +504,8 @@ export default function Result() {
     };
 
     fetchStudents();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeClassKey]);
 
   useEffect(() => {
     console.log("Student ID Map updated:", studentIdMap);
@@ -489,12 +607,7 @@ export default function Result() {
     return matchedKey ? studentIdMap[matchedKey] : null;
   };
 
-  const classOptions = [
-    ...Array.from({ length: 1 }, (_, i) => `Creche`),
-    ...Array.from({ length: 2 }, (_, i) => `PreNursery${i + 1}`),
-    ...Array.from({ length: 2 }, (_, i) => `Nursery${i + 1}`),
-    ...Array.from({ length: 9 }, (_, i) => `Year${i + 1}`)
-  ];
+  const classOptions = scopedClassOptions;
 
   
   useEffect(() => {
@@ -506,9 +619,17 @@ export default function Result() {
   useEffect(() => {
     const fetchClassStats = async () => {
       try {
-        const { data: studentsData, error: studentsError } = await supabase
+        // Scoped: only this teacher's classes enter the stats/roster query —
+        // the isAssignedClass filter below only trims result rows, so the
+        // student list itself must be narrowed server-side too.
+        let studentQuery = supabase
           .from("jmis_student")
           .select("name, class");
+        if (scope && !scope.isGeneral) {
+          if (!(scope.allClasses || []).length) { setClassStats([]); return; }
+          studentQuery = whereClassIn(studentQuery, "class", scope.allClasses);
+        }
+        const { data: studentsData, error: studentsError } = await studentQuery;
 
         const { data: resultsData, error: resultsError } = await supabase
           .from("jmis_result")
@@ -689,22 +810,7 @@ export default function Result() {
         const studentClass = studentClassFromDb || studentClassFilter;
 
         // Normalize class name for subject lookup
-        let classKey = studentClass.toLowerCase().replace(/\s+/g, '');
-        
-        if (classKey.includes("pre-nursery1")) classKey = "pre-nursery1";
-        else if (classKey.includes("pre-nursery2")) classKey = "pre-nursery2";
-        else if (classKey.includes("pre-nursery")) classKey = "pre-nursery";
-        else if (classKey.includes("nursery")) classKey = "nursery";
-        else if (classKey.includes("year1")) classKey = "year1";
-        else if (classKey.includes("year2")) classKey = "year2";
-        else if (classKey.includes("year3")) classKey = "year3";
-        else if (classKey.includes("year4")) classKey = "year4";
-        else if (classKey.includes("year5")) classKey = "year5";
-        else if (classKey.includes("year6")) classKey = "year6";
-        else if (classKey.includes("year7")) classKey = "year7";
-        else if (classKey.includes("year8")) classKey = "year8";
-        else if (classKey.includes("year9")) classKey = "year9";
-
+        const classKey = subjectClassKey(studentClass);
         const defaultSubjects = schoolSubjects[classKey] || [];
 
         try {
@@ -773,7 +879,10 @@ export default function Result() {
             const mergedSubjects = [...new Set([...defaultSubjects, ...resultSubjectNames])];
             
             // Form teachers keep every subject; subject teachers only their own
-            const scopedSubjects = subjectScoped ? mergedSubjects.filter(ownsSubject) : mergedSubjects;
+            // (plus any of their assigned subjects the list above lacks)
+            const scopedSubjects = subjectScoped
+              ? [...mergedSubjects.filter(ownsSubject), ...extraOwnedSubjects(studentClassFilter, mergedSubjects)]
+              : mergedSubjects;
 
             setSubjects(scopedSubjects);
 
@@ -922,7 +1031,10 @@ export default function Result() {
             const mergedSubjects = [...new Set([...defaultSubjects, ...resultSubjectNames])];
             
             // Form teachers keep every subject; subject teachers only their own
-            const scopedSubjects = subjectScoped ? mergedSubjects.filter(ownsSubject) : mergedSubjects;
+            // (plus any of their assigned subjects the list above lacks)
+            const scopedSubjects = subjectScoped
+              ? [...mergedSubjects.filter(ownsSubject), ...extraOwnedSubjects(studentClassFilter, mergedSubjects)]
+              : mergedSubjects;
 
             setSubjects(scopedSubjects);
 
@@ -1043,26 +1155,23 @@ export default function Result() {
   // Update subjects and initialize score structure when student class is selected
   const handleClassChange = (newClass) => {
     setStudentClassFilter(newClass);
-    let classKey = newClass.toLowerCase().replace(/\s+/g, '');
-
-    // For pre-nursery classes, we keep the specific class name instead of mapping to a generic one
-    if (classKey.includes("pre-nursery1")) classKey = "pre-nursery1";
-    else if (classKey.includes("pre-nursery2")) classKey = "pre-nursery2";
-    else if (classKey.includes("pre-nursery")) classKey = "pre-nursery";
-    else if (classKey.includes("nursery")) classKey = "nursery";
-    else if (classKey.includes("year1")) classKey = "year1";
-    else if (classKey.includes("year2")) classKey = "year2";
-    else if (classKey.includes("year3")) classKey = "year3";
-    else if (classKey.includes("year4")) classKey = "year4";
-    else if (classKey.includes("year5")) classKey = "year5";
-    else if (classKey.includes("year6")) classKey = "year6";
-    else if (classKey.includes("year7")) classKey = "year7";
-    else if (classKey.includes("year8")) classKey = "year8";
-    else if (classKey.includes("year9")) classKey = "year9";
+    const classKey = subjectClassKey(newClass);
 
     const allSubjects = schoolSubjects[classKey] || [];
-    // A subject teacher only edits the subjects assigned to them for this class
-    const newSubjects = subjectScoped ? allSubjects.filter(ownsSubject) : allSubjects;
+    // A subject teacher only edits the subjects assigned to them FOR THIS
+    // class. Computed from newClass (not the stale subjectScoped value, which
+    // still reflects the previously selected class).
+    const ownedFor = scope && !scope.isGeneral && !isFormTeacherIn(newClass)
+      ? ownedSubjectsIn(newClass)
+      : null;
+    const newSubjects =
+      ownedFor === null
+        ? allSubjects
+        : [
+            ...allSubjects.filter((s) => ownedFor.some((o) => normSub(o) === normSub(s))),
+            // their assignment may name a subject this class does not list
+            ...extraOwnedSubjects(newClass, allSubjects),
+          ];
     setSubjects(newSubjects);
 
     const classLevelGroup = getClassLevelGroup(classKey);
@@ -1079,6 +1188,47 @@ export default function Result() {
     
     setScores(newScores);
   }
+
+  // Deep-link seeding from My Classes (/results?class=Year%205&subject=Maths):
+  // map the assignment-style label to the picker's legacy spelling via normCls
+  // and preselect it, once, when scope resolves. Params outside the teacher's
+  // assignment are ignored (picker falls back to its defaults).
+  // useSearchParams needs the Suspense boundary added in app/(staff)/results.
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    if (!scope || seedRef.current) return;
+    seedRef.current = true;
+    const clsParam = (searchParams.get("class") || "").trim();
+    if (!clsParam) return;
+    const match = (scope.allClasses || [])
+      .map((c) => legacyClassOption(c))
+      .find((x) => x && normCls(x) === normCls(clsParam));
+    if (match && match !== studentClassFilter) handleClassChange(match);
+    // ?subject= has no dedicated state on this page (the grid lists every
+    // subject of the class, already trimmed to what the teacher owns), so it
+    // is used as a one-shot highlight: resolve the param to the grid's own
+    // spelling and pulse that row once the table has rendered.
+    const subParam = (searchParams.get("subject") || "").trim();
+    if (match && subParam && ownsSubjectIn(match, subParam)) {
+      const list = getSubjectListForClass(match) || [];
+      setFocusSubject(list.find((s) => normSub(s) === normSub(subParam)) || subParam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, searchParams]);
+
+  // Deep-linked subject highlight: scroll the row into view, then clear.
+  useEffect(() => {
+    if (!focusSubject) return;
+    if (subjects.length) {
+      const cell = [...document.querySelectorAll(".res-subject-cell")].find(
+        (td) => normSub(td.textContent || "") === normSub(focusSubject)
+      );
+      cell?.closest("tr")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    const t = setTimeout(() => setFocusSubject(""), 3200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusSubject, subjects]);
 
 
   const handleInputChange = (field, key, value) => {
@@ -1648,10 +1798,10 @@ Number of Subjects: ${termSubjects.length}`;
               value={selectedStudent}
               onChange={(e) => setSelectedStudent(e.target.value)}
               list="studentsOptionsList"
-              placeholder="Search student name..."
+              placeholder={studentClassFilter ? "Search student name..." : "Select a class first"}
             />
             <datalist id="studentsOptionsList">
-              {studentsOptions.map((studentName, index) => (
+              {pickerStudents.map((studentName, index) => (
                 <option key={index} value={studentName}>
                   {studentName}
                 </option>
@@ -1876,21 +2026,34 @@ Number of Subjects: ${termSubjects.length}`;
                 </Form.Group>
 
                 {exportScope === 'individual' && (
+                  <>
+                  <Form.Group className="mb-3">
+                    <Form.Label>Class</Form.Label>
+                    <Form.Select
+                      value={exportClass}
+                      onChange={(e) => { setExportClass(e.target.value); setExportClassTouched(true); setExportStudentName(""); }}
+                    >
+                      {scopedClassOptions.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </Form.Select>
+                  </Form.Group>
                   <Form.Group className="mb-3">
                     <Form.Label>Student Name</Form.Label>
                     <Form.Control
                       type="text"
                       list="export-students-list"
-                      placeholder="Enter or Select Student Name"
+                      placeholder={exportClass ? "Enter or Select Student Name" : "Select a class first"}
                       value={exportStudentName}
                       onChange={(e) => setExportStudentName(e.target.value)}
                     />
                     <datalist id="export-students-list">
-                      {studentsOptions.map((studentName, index) => (
+                      {exportClassStudents.map((studentName, index) => (
                         <option key={index} value={studentName} />
                       ))}
                     </datalist>
                   </Form.Group>
+                  </>
                 )}
               </Form>
           </Modal.Body>
@@ -1933,7 +2096,10 @@ Number of Subjects: ${termSubjects.length}`;
             </tr>
           </thead><tbody>
             {subjects.map((subject) => (
-              <tr key={subject}>
+              <tr
+                key={subject}
+                className={focusSubject && normSub(subject) === normSub(focusSubject) ? "res-row-focus" : ""}
+              >
                 <td className="res-subject-cell">{subject}</td>
                 {purpose === "midterm" ? (
                   <>
@@ -2418,19 +2584,7 @@ Number of Subjects: ${termSubjects.length}`;
 }
 
 const PreviewResultComponent = ({ studentName, studentClass, term, subjects, scores, overallPrincipalRemark, useCustomPrincipalRemark, customPrincipalRemark, purpose }) => {
-  // Function to determine class level group - now using primary grading for all levels including early years
-  const getClassLevelGroup = (classKey) => {
-    if (classKey.includes("pre-nursery") || classKey.includes("nursery") || classKey.includes("creche")) {
-      return "primary"; // Use primary grading for early years
-    } else if (classKey.includes("year1") || classKey.includes("year2") || classKey.includes("year3") || 
-               classKey.includes("year4") || classKey.includes("year5") || classKey.includes("year6")) {
-      return "primary";
-    } else if (classKey.includes("year7") || classKey.includes("year8") || classKey.includes("year9")) {
-      return "secondary";
-    }
-    return "primary"; // default
-  };
-  
+  // grading scale comes from the shared getClassLevelGroup (numeric year check)
   const classLevelGroup = getClassLevelGroup(studentClass.toLowerCase());
 
   const calculateTotal = (subjectScores, classLevelGroup) => {

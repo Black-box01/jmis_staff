@@ -901,3 +901,22 @@ html[data-theme="dark"] .res-modal-foot {
   background: #151a24 !important;
   border-top-color: #2a2f3a !important;
 }
+
+/* Deep-link arrival highlight (?subject= from My Classes). The row is scrolled
+   into view and pulsed for a few seconds, then the class is removed. */
+.res-row-focus {
+  animation: resRowPulse 1.6s ease-in-out 2;
+}
+@keyframes resRowPulse {
+  0% { background: transparent; }
+  35% { background: rgba(45, 137, 239, 0.18); }
+  100% { background: transparent; }
+}
+html[data-theme="dark"] .res-row-focus {
+  animation-name: resRowPulseDark;
+}
+@keyframes resRowPulseDark {
+  0% { background: transparent; }
+  35% { background: rgba(45, 137, 239, 0.3); }
+  100% { background: transparent; }
+}

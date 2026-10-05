@@ -40,7 +40,7 @@ export const useStaff = () => useContext(StaffContext);
 const NAV = [
   { href: "/home", label: "Dashboard", icon: RiDashboardLine },
   { href: "/classes", label: "My Classes", icon: RiSchoolLine },
-  { href: "/students", label: "Students", icon: RiGroupLine, need: "teaching" },
+  { href: "/students", label: "Students", icon: RiGroupLine, need: "formTeacher" },
   { href: "/results", label: "Results", icon: RiBarChartBoxLine, need: "teaching" },
   { href: "/cbt_questions", label: "CBT Questions", icon: RiQuestionAnswerLine, need: "teaching" },
   { href: "/notes", label: "E-Notes", icon: RiBookOpenLine, need: "teaching" },
@@ -49,7 +49,7 @@ const NAV = [
   { href: "/lesson_plans", label: "Lesson Plans", icon: RiDraftLine, need: "teaching" },
   { href: "/announcements", label: "Announcements", icon: RiShieldCrossLine },
   { href: "/chat", label: "Messages", icon: RiMessage2Line },
-  { href: "/attendance", label: "Class Attendance", icon: RiTimeLine, need: "teaching" },
+  { href: "/attendance", label: "Class Attendance", icon: RiTimeLine, need: "formTeacher" },
   { href: "/profile", label: "My Profile", icon: RiUserLine },
 ];
 
@@ -217,7 +217,9 @@ export default function StaffShell({ children }) {
   const teaching = !scope.isGeneral && academic;
   const items = NAV.filter((n) => {
     if (n.need === "teaching" && !teaching) return false;
-    if (n.need === "classTeacher" && (!academic || (scope.classTeacherClasses.length === 0 && scope.allClasses.length === 0))) return false;
+    // Student-info surfaces (roster, attendance) are form-teacher only —
+    // subject teachers just see student names inside their own Results/CBT.
+    if (n.need === "formTeacher" && (!academic || (scope.rosterClasses || []).length === 0)) return false;
     return true;
   });
   const ctxValue = { ...scope, signOut, reload: resolve };

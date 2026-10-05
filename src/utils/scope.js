@@ -61,16 +61,25 @@ export async function fetchStaffScope(email, userId) {
   // jmis_staff_assignments rows. Surface that so the portal still reflects it.
   if (assignments.length === 0) {
     const legacyClass = String(staff.class_assigned || "").trim();
-    const legacySubjects = String(staff.subjects || "")
-      .split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+    const legacySubjects = (
+      Array.isArray(staff.subjects) ? staff.subjects : String(staff.subjects || "").split(/[,;]/)
+    )
+      .map((s) => String(s || "").trim())
+      .filter(Boolean);
     if (legacyClass) {
-      assignments = [
-        { id: "legacy-ct", class: legacyClass, subject: null, assignment_type: "class_teacher", academic_session: session },
-        ...legacySubjects.map((sub, i) => ({
-          id: `legacy-sub-${i}`, class: legacyClass, subject: sub,
-          assignment_type: "subject_teacher", academic_session: session,
-        })),
-      ];
+      // A bare class_assigned means the teacher is in charge of that class
+      // (form teacher → every subject, roster, attendance). Once subjects are
+      // listed the record is describing SUBJECT teaching: they may only score
+      // their own rows in Results, and the roster/attendance stay with the
+      // class's form teacher — the same split jmis_staff_assignments encodes.
+      assignments = legacySubjects.length
+        ? legacySubjects.map((sub, i) => ({
+            id: `legacy-sub-${i}`, class: legacyClass, subject: sub,
+            assignment_type: "subject_teacher", academic_session: session,
+          }))
+        : [
+            { id: "legacy-ct", class: legacyClass, subject: null, assignment_type: "class_teacher", academic_session: session },
+          ];
     }
   }
 
@@ -88,6 +97,11 @@ export async function fetchStaffScope(email, userId) {
     term,
     assignments,
     classTeacherClasses,
+    // Explicit allow-list for student-info surfaces (roster, attendance,
+    // parent contacts): only FORM (class) teachers see student records.
+    // Subject teachers get names only inside their own Results/CBT classes.
+    rosterClasses: classTeacherClasses,
+    mayViewRoster: (cls) => classTeacherClasses.some((c) => normCls(c) === normCls(cls)),
     subjectPairs,
     allClasses,
     isGeneral: assignments.length === 0,
@@ -114,6 +128,50 @@ export function normCls(v) {
 }
 export function normSub(v) {
   return String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+// Tables spell class labels differently ("Year 1" in jmis_staff_assignments vs
+// "Year1" in jmis_result / legacy pickers). Expand each allowed label into its
+// known stored spellings: itself, the space-stripped twin ("Year 1" → "Year1"),
+// the spaced twin ("Year1" → "Year 1") and the hyphenated early-years forms
+// ("PreNursery1" ⇄ "Pre-Nursery 1").
+export function classVariants(classes) {
+  const out = new Set();
+  const push = (v) => {
+    const s = String(v ?? "").trim();
+    if (s) out.add(s);
+  };
+  for (const raw of classes || []) {
+    const label = String(raw || "").trim();
+    if (!label) continue;
+    push(label);
+    // a couple of passes reach the combined spellings ("Pre-Nursery 2")
+    for (let i = 0; i < 3; i++) {
+      for (const v of [...out]) {
+        push(v.replace(/\s+/g, "")); // "Year 1" → "Year1"
+        push(v.replace(/^(.*?[a-zA-Z])(\d.*)$/, "$1 $2")); // "Year1" → "Year 1"
+        if (/^PreNursery/i.test(v)) push(v.replace(/^Pre/, "Pre-"));
+        else if (/^Pre-Nursery/i.test(v)) push(v.replace(/^Pre-/, "Pre"));
+      }
+    }
+  }
+  return [...out].filter((v) => normCls(v));
+}
+
+// Apply a class allow-list to a query, case-insensitively. Stored rows are
+// spelled inconsistently ("Year 5" / "Year5" / "PRE-NURSERY 2"), and .in() is an
+// exact case-sensitive match, so narrowing with it would silently drop pupils
+// the older whole-table fetch used to show. ilike per variant keeps the fetch
+// narrow WITHOUT changing which rows a teacher is allowed to see; pages must
+// still keep their defensive normCls filter so an unknown spelling can never
+// widen access. Empty allow-list → matches nothing.
+export function whereClassIn(query, column, classes) {
+  const variants = classVariants(classes)
+    // wildcards/commas in a label would corrupt the .or() filter syntax
+    .map((v) => v.replace(/[%,]/g, ""))
+    .filter(Boolean);
+  if (!variants.length) return query.in(column, []);
+  return query.or(variants.map((v) => `${column}.ilike.${v}`).join(","));
 }
 
 // Is a stored row from the CURRENT academic session? Rows with no session

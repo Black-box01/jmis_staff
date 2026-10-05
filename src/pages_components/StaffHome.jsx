@@ -4,7 +4,7 @@ import React, { useContext, useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
-import { normCls, normSub, inCurrentSession } from "../utils/scope.js";
+import { normCls, normSub, inCurrentSession, whereClassIn } from "../utils/scope.js";
 import { ownedByMe } from "../utils/ownership.js";
 import { listConversations } from "../utils/chatApi.js";
 import {
@@ -101,13 +101,15 @@ export default function StaffHome() {
         .order("pinned", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(6),
-      // my students (in the classes I own / teach)
+      // my students (in the classes I own / teach) — whereClassIn because
+      // stored class labels vary in case/spacing, and an exact .in() would
+      // quietly under-count the roster card.
       allClasses.length
-        ? supabase.from("jmis_student").select("id, name, class").in("class", allClasses).limit(500)
+        ? whereClassIn(supabase.from("jmis_student").select("id, name, class"), "class", allClasses).limit(500)
         : Promise.resolve({ data: [] }),
       // today's classroom register summary (class teachers only)
       classTeacherClasses.length
-        ? supabase.from("jmis_attendance").select("student_name, status").in("class", classTeacherClasses).eq("date", d)
+        ? whereClassIn(supabase.from("jmis_attendance").select("student_name, status"), "class", classTeacherClasses).eq("date", d)
         : Promise.resolve({ data: [] }),
       recent("jmis_assignments"),
       recent("jmis_notes"),

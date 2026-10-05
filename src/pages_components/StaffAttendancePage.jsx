@@ -3,7 +3,7 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
-import { normCls } from "../utils/scope.js";
+import { normCls, whereClassIn } from "../utils/scope.js";
 import { toast } from "react-toastify";
 import { RiTimeLine, RiSearchLine, RiRefreshLine } from "react-icons/ri";
 import "../styles/AdminPages.css";
@@ -14,8 +14,10 @@ import "../styles/AdminPages.css";
 // attendance app (QR or manual sign-in). Every check-in writes ONE row to
 // jmis_attendance per pupil per day (with check_in_time / check_out_time and
 // the current session + term). Teachers here no longer TAKE attendance — they
-// simply VIEW those records for the classes they are assigned to and see each
-// pupil's attendance COUNT for the selected term, plus the daily log.
+// simply VIEW those records for the classes they are FORM teacher of and see
+// each pupil's attendance COUNT for the selected term, plus the daily log.
+// (Attendance writes were already class-teacher-only via guardWrite; the read
+// side follows the same policy — subject teachers get no attendance view.)
 //
 // A pupil's "days present" for a term = the number of jmis_attendance rows for
 // them in that term (matching how Result.jsx derives attendance). Days absent
@@ -34,7 +36,7 @@ const fmtDay = (d) => {
 
 export default function StaffAttendancePage() {
   const scope = useContext(StaffContext);
-  const myClasses = scope?.allClasses || []; // every class this teacher may view
+  const myClasses = scope?.rosterClasses || []; // form-teacher classes only
 
   const [cls, setCls] = useState("");
   const [term, setTerm] = useState(scope?.term || "");
@@ -45,27 +47,34 @@ export default function StaffAttendancePage() {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(""); // student_name whose daily log is open
 
-  // Default to the first assigned class and the current term once scope resolves.
+  // Default to the first form-teacher class and the current term once scope resolves.
   useEffect(() => {
     if (!scope) return;
     if (!cls && myClasses.length) setCls(myClasses[0]);
+    // prune a stale selection if the teacher's assignment changed mid-session
+    if (cls && !myClasses.some((c) => normCls(c) === normCls(cls))) {
+      setCls(myClasses.length ? myClasses[0] : "");
+    }
     if (!term && scope.term) setTerm(scope.term);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
 
   const load = () => {
-    if (!cls) { setRoster([]); setRecords([]); return; }
+    // Form-teacher allow-list re-check (attendance writes are class-teacher
+    // only in guardWrite; the read side matches).
+    if (!cls || !scope?.mayViewRoster?.(cls)) { setRoster([]); setRecords([]); return; }
     setLoading(true);
     Promise.all([
-      supabase.from("jmis_student").select("id, name, class").eq("class", cls),
-      supabase.from("jmis_attendance").select("*").eq("class", cls).order("date", { ascending: false }),
+      whereClassIn(supabase.from("jmis_student").select("id, name, class"), "class", [cls]),
+      whereClassIn(supabase.from("jmis_attendance").select("*"), "class", [cls]).order("date", { ascending: false }),
       supabase.from("jmis_settings").select("schoolOpened, term, session").limit(1),
     ])
       .then(([stu, att, set]) => {
         if (stu.error) throw stu.error;
         const s = (set.data && set.data[0]) || {};
         setSchoolDays(Number.isFinite(parseInt(s.schoolOpened, 10)) ? parseInt(s.schoolOpened, 10) : null);
-        setRoster(stu.data || []);
+        // defensive: roster only ever holds the selected class
+        setRoster((stu.data || []).filter((x) => normCls(x.class) === normCls(cls)));
         // Keep the selected term's rows. When a term is chosen, only rows tagged
         // with that term (case/space-insensitive) count; "All terms" keeps every
         // record so a teacher can still review history across the session.
@@ -119,8 +128,9 @@ export default function StaffAttendancePage() {
       <div className="ap-card">
         <div className="ap-card-head"><RiTimeLine /> Attendance</div>
         <div className="ap-empty pad">
-          No classes are assigned to you yet, so there is no attendance to display. Once the
-          administrator assigns you a class, your pupils' attendance records will appear here.
+          {(scope.subjectPairs || []).length > 0
+            ? "Attendance is managed by each class's form teacher. As a subject teacher you have no class register to view here."
+            : "No classes are assigned to you yet, so there is no attendance to display. Once the administrator assigns you as a form teacher, your pupils' attendance records will appear here."}
         </div>
       </div>
     );

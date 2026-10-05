@@ -112,6 +112,25 @@ const CbtQuestions = () => {
   // session is the fallback.
   const getMyEmail = () => String(scope?.staff?.email || user?.email || user?.user_metadata?.email || '').trim();
 
+  // The teacher's own classes, numeric-aware sorted. Both the filter toolbar
+  // and the create form render this list so neither can offer a class the
+  // teacher is not assigned to.
+  const myClassOptions = (scope?.allClasses || [])
+    .slice()
+    .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }));
+
+  // Subjects offered for the class picked in the create form: a form (class)
+  // teacher may quiz on any subject, a subject teacher only the subjects the
+  // admin assigned them in THAT class. guardWrite's mayPair stays the save-time
+  // backstop, this just stops the picker from offering impossible values.
+  const subjectChoicesFor = (cls) => {
+    if (!scope || scope.isGeneral || !cls) return allSubjects;
+    if (scope.classTeacherClasses.some((x) => normCls(x) === normCls(cls))) return allSubjects;
+    return scope.subjectPairs
+      .filter((p) => normCls(p.class) === normCls(cls))
+      .map((p) => p.subject);
+  };
+
   // Class + subject pair check for the list (mirrors guardWrite's mayPair).
   const maySeePair = (cls, subject) => {
     if (!scope) return false;
@@ -1049,7 +1068,7 @@ ${questionsList}`;
 
   const visibleQuestions = (cbtQuestions || []).filter((q) => {
     if (purposeFilter && q.purpose !== purposeFilter) return false;
-    if (classFilter && q.class !== classFilter) return false;
+    if (classFilter && normCls(q.class) !== normCls(classFilter)) return false;
     if (subjectFilter && !q.subject?.toLowerCase().includes(subjectFilter.toLowerCase())) return false;
     if (termFilter && q.term !== termFilter) return false;
     if (sessionTypeFilter && q.sessionType !== sessionTypeFilter) return false;
@@ -1140,20 +1159,9 @@ ${questionsList}`;
               aria-label="Class filter"
             >
               <option value="">All Classes</option>
-              <option value="Creche">Creche</option>
-              <option value="PreNursery1">Pre-Nursery 1</option>
-              <option value="PreNursery2">Pre-Nursery 2</option>
-              <option value="Nursery1">Nursery 1</option>
-              <option value="Nursery2">Nursery 2</option>
-              <option value="Year 1">Year 1</option>
-              <option value="Year 2">Year 2</option>
-              <option value="Year 3">Year 3</option>
-              <option value="Year 4">Year 4</option>
-              <option value="Year 5">Year 5</option>
-              <option value="Year 6">Year 6</option>
-              <option value="Year 7">Year 7</option>
-              <option value="Year 8">Year 8</option>
-              <option value="Year 9">Year 9</option>
+              {myClassOptions.map((cls) => (
+                <option key={cls} value={cls}>{cls}</option>
+              ))}
             </Form.Select>
             <Form.Select
               value={termFilter}
@@ -1407,7 +1415,7 @@ ${questionsList}`;
                 list="subjectOptions"
               />
               <datalist id="subjectOptions">
-                {allSubjects.map((subject, index) => (
+                {subjectChoicesFor(newClass).map((subject, index) => (
                   <option key={index} value={subject} />
                 ))}
               </datalist>
@@ -1421,12 +1429,9 @@ ${questionsList}`;
                 
               >
                 <option value="">Select class</option>
-                {(scope?.allClasses || [])
-                  .slice()
-                  .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }))
-                  .map((cls) => (
-                    <option key={cls} value={cls}>{cls}</option>
-                  ))}
+                {myClassOptions.map((cls) => (
+                  <option key={cls} value={cls}>{cls}</option>
+                ))}
               </Form.Select>
             </Form.Group>
             <Form.Group controlId="formTerm">

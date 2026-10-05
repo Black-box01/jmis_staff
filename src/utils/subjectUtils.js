@@ -389,3 +389,9 @@ export const schoolSubjects = {
     "English"
   ]
 };
+
+// Senior secondary classes share the Year 9 subject set; kept as explicit keys
+// so /year(\d+)/ lookups resolve for every class the portal can pick (Year 1-12).
+schoolSubjects.year10 = schoolSubjects.year9;
+schoolSubjects.year11 = schoolSubjects.year9;
+schoolSubjects.year12 = schoolSubjects.year9;

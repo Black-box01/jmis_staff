@@ -3,7 +3,7 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient.js";
 import { StaffContext } from "../components/StaffShell.jsx";
-import { normCls } from "../utils/scope.js";
+import { normCls, whereClassIn } from "../utils/scope.js";
 import { RiGroupLine, RiSearchLine, RiRefreshLine } from "react-icons/ri";
 import { toast } from "react-toastify";
 import "../styles/AdminPages.css";
@@ -24,9 +24,11 @@ function passportSrc(value) {
   return supabase.storage.from(PASSPORT_BUCKET).getPublicUrl(v).data.publicUrl;
 }
 
-// Read-only student roster. A staff member sees the roster of every class in
-// their assignment — class-teacher classes and classes where they teach a
-// subject (a subject teacher may be assigned several classes/subjects).
+// Read-only student roster. Student records are form-teacher only: a staff
+// member sees the roster of the classes where they are the class teacher
+// (scope.rosterClasses). Subject teachers only ever see student names inside
+// their own Results/CBT classes — the same policy guardWrite enforces on
+// attendance writes.
 export default function StaffStudents() {
   const scope = useContext(StaffContext);
   const [rows, setRows] = useState([]);
@@ -34,20 +36,33 @@ export default function StaffStudents() {
   const [search, setSearch] = useState("");
   const [cls, setCls] = useState("");
 
-  const myClasses = scope?.allClasses || [];
+  const myClasses = scope?.rosterClasses || [];
 
   useEffect(() => {
     if (!scope) return;
     if (!cls && myClasses.length) setCls(myClasses[0]);
+    // prune a stale selection if the teacher's assignment changed mid-session
+    if (cls && !myClasses.some((c) => normCls(c) === normCls(cls))) {
+      setCls(myClasses.length ? myClasses[0] : "");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
 
   const load = () => {
-    if (!cls) { setRows([]); return; }
+    // rosterClasses is the allow-list; mayViewRoster re-checks the selected
+    // label against it so a stale/direct-URL class can never load a roster
+    // this teacher does not own.
+    if (!cls || !scope?.mayViewRoster?.(cls)) { setRows([]); return; }
     setLoading(true);
-    supabase
-      .from("jmis_student")
-      .select("id, name, class, sex, parentcontact, passport, token")
+    // Narrowed server-side across the known class-label spellings; the
+    // client-side normCls filter below stays the authoritative gate.
+    whereClassIn(
+      supabase
+        .from("jmis_student")
+        .select("id, name, class, sex, parentcontact, passport, token"),
+      "class",
+      [cls]
+    )
       .then(({ data, error }) => {
         if (error) { toast.error("Could not load students: " + error.message); setRows([]); }
         // defensive: keep only the selected class even if the query changes
@@ -71,8 +86,9 @@ export default function StaffStudents() {
       <div className="ap-card">
         <div className="ap-card-head"><RiGroupLine /> Students</div>
         <div className="ap-empty pad">
-          No classes are assigned to you yet. Once the administrator assigns you a
-          class (as class teacher or for a subject), your student roster will appear here.
+          {(scope.subjectPairs || []).length > 0
+            ? "Rosters are managed by each class's form teacher. You can enter scores for your subjects under Results."
+            : "No classes are assigned to you yet. Once the administrator assigns you as a form teacher, your student roster will appear here."}
         </div>
       </div>
     );
@@ -83,7 +99,7 @@ export default function StaffStudents() {
       <div className="ap-head">
         <div>
           <h1 className="ap-title"><span className="ap-title-ic"><RiGroupLine /></span>Students</h1>
-          <p className="ap-sub">Roster for the class(es) you are assigned to.</p>
+          <p className="ap-sub">Roster for the class(es) you are form teacher of.</p>
         </div>
         <div className="ap-actions">
           <span className="ap-pill blue">{visible.length} student{visible.length === 1 ? "" : "s"}</span>

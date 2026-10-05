@@ -4,14 +4,17 @@ import React, { useMemo } from "react";
 import Chat from "./Chat.jsx";
 import { useStaff } from "./StaffShell.jsx";
 import { supabase } from "../supabaseClient.js";
+import { whereClassIn } from "../utils/scope.js";
 import "../styles/Chat.css";
 
-// Teacher view of the shared chat. A teacher may message the parents/guardians
-// of students in their assigned classes only (scoped by class/role).
+// Teacher view of the shared chat. Parent/guardian threads are student info, so
+// they follow the roster policy: only FORM (class) teachers may contact the
+// parents of pupils in the classes they own (scope.rosterClasses). Subject
+// teachers keep the School Admin / Office thread, which needs no class.
 export default function StaffChat() {
   const scope = useStaff();
   const staff = scope?.staff;
-  const classes = scope?.allClasses || [];
+  const classes = scope?.rosterClasses || [];
 
   const me = useMemo(
     () => ({ side: "school", key: `staff:${staff?.id}`, name: staff?.name || "Teacher" }),
@@ -34,8 +37,13 @@ export default function StaffChat() {
         }]
       : [];
     if (!staff?.id || !classes.length) return officeContact;
-    const { data: students, error } = await supabase
-      .from("jmis_student").select("id, name, class").in("class", classes).limit(500);
+    // Narrowed to the classes this teacher is form teacher of, across the
+    // known class-label spellings
+    const { data: students, error } = await whereClassIn(
+      supabase.from("jmis_student").select("id, name, class"),
+      "class",
+      classes
+    ).limit(500);
     if (error) throw error;
     const studentContacts = (students || []).map((s) => ({
       key: `stu:${s.id}`, kind: "student",
