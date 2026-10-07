@@ -9,18 +9,19 @@ import { RiUserLine, RiLockLine, RiTimeLine, RiSaveLine, RiMailLine, RiCameraLin
 import "../styles/AdminPages.css";
 
 // Self-service profile. A staff member edits their own details here — name, sex,
-// address, phone, designation, department and passport photo — while the login
-// email (its own card below), the class/subject assignment, staff number and
-// status stay the administrator's, enforced server-side by the allowlist in
-// app/api/staff-self/route.js rather than by hiding fields in this page.
+// address, phone, designation, department, date of appointment and passport
+// photo — while the login email (its own card below), the class/subject
+// assignment, staff number and status stay the administrator's, enforced
+// server-side by the allowlist in app/api/staff-self/route.js rather than by
+// hiding fields in this page.
 // Password change uses auth.updateUser (anon key, signed-in user only); the
 // email change and profile write go through /api/staff-self, which runs on the
 // service-role key and touches only the caller's own row.
 
 // Fields this page lets the staff member change, mirroring SELF_EDITABLE on the
 // server. Kept as a list so the dirty check and the audit trail stay honest.
-const EDITABLE = ["name", "sex", "address", "phone", "designation", "department", "profile_pic"];
-const blankForm = () => ({ name: "", sex: "", address: "", phone: "", designation: "", department: "Academic", profile_pic: "" });
+const EDITABLE = ["name", "sex", "address", "phone", "designation", "department", "profile_pic", "date_of_appointment"];
+const blankForm = () => ({ name: "", sex: "", address: "", phone: "", designation: "", department: "Academic", profile_pic: "", date_of_appointment: "" });
 const formOf = (s) => {
   const f = blankForm();
   EDITABLE.forEach((k) => { if (s?.[k] != null) f[k] = String(s[k]); });
@@ -247,6 +248,11 @@ export default function StaffProfile() {
                     <option value="Academic">Academic</option>
                     <option value="Non-Academic">Non-Academic</option>
                   </select>
+                </div>
+                <div className="ap-field">
+                  <label className="ap-label">Date of Appointment</label>
+                  <input className="ap-input" type="date" value={form.date_of_appointment} onChange={(e) => setForm({ ...form, date_of_appointment: e.target.value })} />
+                  <span className="ap-hint">The day you began service at the school. Leave it blank if you don't know it and ask the administrator.</span>
                 </div>
                 <div className="ap-field">
                   <label className="ap-label">Phone Number</label>
