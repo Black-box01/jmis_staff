@@ -1403,35 +1403,35 @@ ${questionsList}`;
                 </small>
               )}
             </Form.Group>
-            <Form.Group controlId="formSubject">
-              <Form.Label className="form-label">Subject:</Form.Label>
-              <Form.Control
-                type="text"
-                placeholder="Enter subject"
-                value={newSubject}
-                onChange={(e) => setNewSubject(e.target.value)}
-                className="form-control"
-                
-                list="subjectOptions"
-              />
-              <datalist id="subjectOptions">
-                {subjectChoicesFor(newClass).map((subject, index) => (
-                  <option key={index} value={subject} />
-                ))}
-              </datalist>
-            </Form.Group>
             <Form.Group controlId="formClass">
               <Form.Label  className="form-label">Class:</Form.Label>
               <Form.Select
                 value={newClass}
-                    onChange={(e) => setNewClass(e.target.value)}
-                    className="form-control"
+                onChange={(e) => setNewClass(e.target.value)}
+                className="form-control"
                 
               >
                 <option value="">Select class</option>
                 {myClassOptions.map((cls) => (
                   <option key={cls} value={cls}>{cls}</option>
                 ))}
+              </Form.Select>
+            </Form.Group>
+            <Form.Group controlId="formSubject">
+              <Form.Label className="form-label">Subject:</Form.Label>
+              <Form.Select
+                value={newSubject}
+                onChange={(e) => setNewSubject(e.target.value)}
+                className="form-control"
+                
+              >
+                <option value="">Select subject</option>
+                {allSubjects.map((subject, index) => (
+                  <option key={index} value={subject}>{subject}</option>
+                ))}
+                {newSubject && !allSubjects.includes(newSubject) && (
+                  <option value={newSubject}>{newSubject}</option>
+                )}
               </Form.Select>
             </Form.Group>
             <Form.Group controlId="formTerm">
