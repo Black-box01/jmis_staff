@@ -119,12 +119,14 @@ const CbtQuestions = () => {
     .slice()
     .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" }));
 
-  // Subjects offered for the class picked in the create form: a form (class)
-  // teacher may quiz on any subject, a subject teacher only the subjects the
-  // admin assigned them in THAT class. guardWrite's mayPair stays the save-time
-  // backstop, this just stops the picker from offering impossible values.
+  // Subjects offered for the class picked in the create/edit form: a form
+  // (class) teacher may quiz on any subject, a subject teacher only the subjects
+  // the admin assigned them in THAT class. When no class is chosen yet the list
+  // is EMPTY (pick a class first) so Add and Edit behave identically and always
+  // respect scope. guardWrite's mayPair stays the save-time backstop.
   const subjectChoicesFor = (cls) => {
-    if (!scope || scope.isGeneral || !cls) return allSubjects;
+    if (!scope || scope.isGeneral) return allSubjects;
+    if (!cls) return [];
     if (scope.classTeacherClasses.some((x) => normCls(x) === normCls(cls))) return allSubjects;
     return scope.subjectPairs
       .filter((p) => normCls(p.class) === normCls(cls))
@@ -1407,7 +1409,14 @@ ${questionsList}`;
               <Form.Label  className="form-label">Class:</Form.Label>
               <Form.Select
                 value={newClass}
-                onChange={(e) => setNewClass(e.target.value)}
+                onChange={(e) => {
+                  const cls = e.target.value;
+                  setNewClass(cls);
+                  // Drop a subject the teacher isn't assigned to in the new class
+                  if (newSubject && !subjectChoicesFor(cls).includes(newSubject)) {
+                    setNewSubject('');
+                  }
+                }}
                 className="form-control"
                 
               >
@@ -1423,13 +1432,13 @@ ${questionsList}`;
                 value={newSubject}
                 onChange={(e) => setNewSubject(e.target.value)}
                 className="form-control"
-                
+                disabled={!!(scope && !scope.isGeneral && !newClass)}
               >
-                <option value="">Select subject</option>
-                {allSubjects.map((subject, index) => (
+                <option value="">{newClass ? 'Select subject' : 'Select a class first'}</option>
+                {subjectChoicesFor(newClass).map((subject, index) => (
                   <option key={index} value={subject}>{subject}</option>
                 ))}
-                {newSubject && !allSubjects.includes(newSubject) && (
+                {newSubject && !subjectChoicesFor(newClass).includes(newSubject) && (
                   <option value={newSubject}>{newSubject}</option>
                 )}
               </Form.Select>
