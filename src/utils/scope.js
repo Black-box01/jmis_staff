@@ -8,6 +8,22 @@
 import { supabase } from "../supabaseClient.js";
 import { authorField } from "./ownership.js";
 
+// Designations that unlock the school-wide read-only Records view (Staff /
+// Students / Payments / Attendance / Results + CSV download). Kept in one
+// place and mirrored byte-for-byte into Spring/Bluebell. Matching is
+// lower-cased + trimmed, so edit the spellings here in lowercase.
+// NOTE: this is purely a READ capability — it never touches the assignment
+// scope (allClasses/classTeacherClasses/rosterClasses), so guardWrite keeps
+// rejecting every write for these staff (they stay isGeneral). Add here to
+// grant the view to another designation.
+export const RECORDS_VIEWER_DESIGNATIONS = [
+  "secretary",
+  "registrar",
+  "administrative officer",
+  "bursar",
+  "accountant",
+];
+
 // date_of_appointment lives in a column added by
 // jmischool/src/api/jmis_staff_date_of_appointment.sql. Older databases that
 // predate it must not fail the whole staff-scope lookup (every portal page
@@ -118,6 +134,13 @@ export async function fetchStaffScope(email, userId) {
     .map((a) => ({ class: a.class, subject: a.subject }));
   const allClasses = [...new Set(assignments.map((a) => a.class))];
 
+  // School-wide read-only Records access, driven purely by designation. This is
+  // additive and independent of the assignment scope above, so a Secretary with
+  // no assignments stays isGeneral (all writes blocked) yet can still open the
+  // read-only Records page.
+  const designationNorm = String(staff.designation || "").toLowerCase().trim();
+  const recordsAccess = RECORDS_VIEWER_DESIGNATIONS.includes(designationNorm);
+
   return {
     staff,
     session,
@@ -132,6 +155,8 @@ export async function fetchStaffScope(email, userId) {
     subjectPairs,
     allClasses,
     isGeneral: assignments.length === 0,
+    // Read-only, school-wide Records view is unlocked by designation alone.
+    recordsAccess,
     // Non-Academic staff (minders, assistants, security, cleaners…) may not
     // touch anything academic-related, even if a class assignment exists.
     isAcademic: String(staff.department || "").toLowerCase() !== "non-academic",

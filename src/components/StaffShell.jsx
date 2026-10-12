@@ -28,6 +28,7 @@ import {
   RiMessage2Line,
   RiSunLine,
   RiMoonLine,
+  RiFolderDownloadLine,
 } from "react-icons/ri";
 import "../styles/AdminPages.css";
 import "../styles/StaffShell.css";
@@ -50,6 +51,7 @@ const NAV = [
   { href: "/announcements", label: "Announcements", icon: RiShieldCrossLine },
   { href: "/chat", label: "Messages", icon: RiMessage2Line },
   { href: "/attendance", label: "Class Attendance", icon: RiTimeLine, need: "formTeacher" },
+  { href: "/records", label: "Records", icon: RiFolderDownloadLine, need: "records" },
   { href: "/profile", label: "My Profile", icon: RiUserLine },
 ];
 
@@ -220,6 +222,8 @@ export default function StaffShell({ children }) {
     // Student-info surfaces (roster, attendance) are form-teacher only —
     // subject teachers just see student names inside their own Results/CBT.
     if (n.need === "formTeacher" && (!academic || (scope.rosterClasses || []).length === 0)) return false;
+    // Records is the school-wide read-only view, unlocked by designation alone.
+    if (n.need === "records" && !scope.recordsAccess) return false;
     return true;
   });
   const ctxValue = { ...scope, signOut, reload: resolve };
