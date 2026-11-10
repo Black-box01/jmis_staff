@@ -396,12 +396,29 @@ export function makeAcademicsPage(config) {
                   {c.type === "textarea" ? (
                     <textarea className="ap-input" rows={c.rows || 4} value={form[c.key] || ""} placeholder={c.placeholder} onChange={(e) => setField(c.key, e.target.value)} />
                   ) : c.type === "select" && c.key === "class" && multiClass && !editing ? (
-                    <select className="ap-input" multiple value={form[c.key] || []} onChange={(e) => setField(c.key, Array.from(e.target.selectedOptions).map((o) => o.value))}>
-                      <option value="">Select…</option>
-                      {classes.map((o) => (
-                        <option key={o} value={o}>{o}</option>
-                      ))}
-                    </select>
+                    <div className="ap-multiselect-wrap">
+                      <label className="ap-label">{c.label}{c.required ? " *" : ""}</label>
+                      <div className="ap-chip-grid">
+                        {classes.map((o) => {
+                          const selected = Array.isArray(form[c.key]) && form[c.key].includes(o);
+                          return (
+                            <button
+                              key={o}
+                              type="button"
+                              className={`ap-chip ${selected ? "ap-chip-selected" : ""}`}
+                              onClick={() => {
+                                const cur = Array.isArray(form[c.key]) ? form[c.key] : [];
+                                setField(c.key, cur.includes(o) ? cur.filter((x) => x !== o) : [...cur, o]);
+                              }}
+                            >
+                              <span className="ap-chip-check">{selected ? "✓" : ""}</span>
+                              {o}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="ap-chip-hint">{Array.isArray(form[c.key]) ? `${form[c.key].length} class${form[c.key].length === 1 ? "" : "es"} selected` : "Tap classes to select"}</div>
+                    </div>
                   ) : c.type === "select" ? (
                     <select className="ap-input" value={form[c.key] || ""} onChange={(e) => setField(c.key, e.target.value)}>
                       <option value="">Select…</option>

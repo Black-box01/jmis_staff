@@ -1097,3 +1097,115 @@ html[data-theme="dark"] .ap-or::before,
 html[data-theme="dark"] .ap-or::after {
   background: #3a4150;
 }
+
+/* ============================
+   Multi-class chip grid (Assignments)
+   ============================ */
+.ap-multiselect-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ap-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.ap-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 2px solid var(--snav-border, #e5e7eb);
+  border-radius: 10px;
+  background: var(--bg-secondary, #f9fafb);
+  color: var(--text-primary, #111827);
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  min-height: 44px; /* touch-friendly */
+}
+
+.ap-chip:hover {
+  border-color: #4e9f38;
+  background: rgba(78, 159, 56, 0.06);
+  transform: translateY(-1px);
+}
+
+.ap-chip-selected {
+  border-color: #4e9f38;
+  background: #4e9f38;
+  color: #ffffff;
+}
+
+.ap-chip-selected:hover {
+  background: #448a2e;
+  border-color: #448a2e;
+}
+
+.ap-chip-check {
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+html[data-theme="dark"] .ap-chip {
+  background: #232837;
+  border-color: #3a4150;
+  color: #e5e7eb;
+}
+
+html[data-theme="dark"] .ap-chip:hover {
+  border-color: #4e9f38;
+  background: rgba(78, 159, 56, 0.14);
+}
+
+html[data-theme="dark"] .ap-chip-selected {
+  border-color: #4e9f38;
+  background: #4e9f38;
+  color: #ffffff;
+}
+
+.ap-chip-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted, #6b7280);
+  margin-left: 2px;
+}
+
+html[data-theme="dark"] .ap-chip-hint {
+  color: #9ca3af;
+}
+
+/* Mobile: ensure chips stack nicely and stay touch-friendly */
+@media (max-width: 640px) {
+  .ap-chip-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .ap-chip {
+    min-height: 48px;
+    font-size: 0.88rem;
+    padding: 10px 8px;
+  }
+}
+
+/* Mobile: full-width modal body padding */
+@media (max-width: 480px) {
+  .ap-modal-body .row.g-3 {
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .ap-modal-body .row.g-3 > div {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
+
+/* End multi-class chip grid */
+
+/* existing dark .ap-filechip rules continue below if any */
+
