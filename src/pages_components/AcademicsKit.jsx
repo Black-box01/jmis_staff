@@ -118,7 +118,20 @@ function FileDrop({ value, name, busy, onFile, onClear }) {
 export function makeAcademicsPage(config) {
   return function AcademicsPage() {
     const { scope, classes, subjectsFor } = useScopedOptions();
+    const multiClass = config.multiClass;
     const [rows, setRows] = useState([]);
+
+    // Subjects the teacher may assign to ALL selected classes at once (used
+    // only when creating a multi-class assignment).
+    const subjectsForClasses = (clsList) => {
+      if (!clsList || clsList.length === 0) return ALL_SUBJECTS;
+      let common = null;
+      for (const cls of clsList) {
+        const opts = subjectsFor(cls);
+        common = common === null ? opts : common.filter((s) => opts.some((o) => normSub(o) === normSub(s)));
+      }
+      return common || [];
+    };
     const [loading, setLoading] = useState(false);
     const [search, setSearch] = useState("");
     const [clsFilter, setClsFilter] = useState("");
@@ -171,7 +184,9 @@ export function makeAcademicsPage(config) {
     }, [scope]);
 
     const openNew = () => {
-      const initial = { class: classes[0] || "", created_by: scope?.staff?.email };
+      const initial = multiClass
+        ? { class: classes[0] ? [classes[0]] : [], created_by: scope?.staff?.email }
+        : { class: classes[0] || "", created_by: scope?.staff?.email };
       for (const c of columns) if (c.key === "academic_session" && scope?.session) initial[c.key] = scope.session;
       setForm(initial);
       setEditing(null);
@@ -200,6 +215,17 @@ export function makeAcademicsPage(config) {
     };
 
     const validate = () => {
+      if (multiClass) {
+        const clsList = Array.isArray(form.class) ? form.class : (form.class ? [form.class] : []);
+        if (clsList.length === 0) return "Select at least one class.";
+        if (columns.some((c) => c.key === "subject") && !form.subject) return "Select a subject.";
+        for (const cls of clsList) {
+          if (!scope?.mayTeach?.(cls, form.subject || "")) {
+            return `That class/subject is outside your assignment (${cls} · ${form.subject}).`;
+          }
+        }
+        return null;
+      }
       if (!form.class) return "Select a class.";
       if (columns.some((c) => c.key === "subject") && !form.subject) return "Select a subject.";
       for (const c of columns) {
@@ -215,44 +241,63 @@ export function makeAcademicsPage(config) {
       const err = validate();
       if (err) { toast.warn(err); return; }
       setSaving(true);
-      const payload = {};
-      for (const c of columns) {
-        let v = form[c.key];
-        if (v === undefined) continue;
-        if (c.type === "number") v = v === "" ? null : Number(v);
-        payload[c.key] = v;
-      }
-      payload.class = classes.find((c) => normCls(c) === normCls(payload.class)) || payload.class; // canonical spelling
-      if (payload.subject) {
-        const opts = subjectsFor(payload.class);
-        payload.subject = opts.find((s) => normSub(s) === normSub(payload.subject)) || payload.subject;
-      }
-      // Attribute the record to the writer (jmis_notes → uploaded_by,
-      // jmis_assignments → created_by). The network guard refuses a payload
-      // naming another teacher, and refuses a new row with no author at all,
-      // so an account without an email fails loudly instead of storing a row
-      // nobody owns.
       const authorKey = config.authorField || authorField(config.table);
       if (editing) {
         const owned = assertOwnership(scope, config.table, editing);
         if (!owned.ok) { toast.warn(owned.reason); setSaving(false); return; }
       }
-      payload[authorKey] = scope?.staff?.email || null;
+      const author = scope?.staff?.email || null;
+      const basePayload = {};
+      for (const c of columns) {
+        let v = form[c.key];
+        if (v === undefined) continue;
+        if (c.type === "number") v = v === "" ? null : Number(v);
+        basePayload[c.key] = v;
+      }
+
+      let rowsToSave;
+      if (multiClass) {
+        const clsList = Array.isArray(form.class) ? form.class : (form.class ? [form.class] : []);
+        rowsToSave = clsList.map((cls) => {
+          const p = { ...basePayload };
+          p.class = classes.find((c) => normCls(c) === normCls(cls)) || cls;
+          if (p.subject) {
+            const opts = subjectsFor(p.class);
+            p.subject = opts.find((s) => normSub(s) === normSub(p.subject)) || p.subject;
+          }
+          p[authorKey] = author;
+          return p;
+        });
+      } else {
+        basePayload.class = classes.find((c) => normCls(c) === normCls(basePayload.class)) || basePayload.class;
+        if (basePayload.subject) {
+          const opts = subjectsFor(basePayload.class);
+          basePayload.subject = opts.find((s) => normSub(s) === normSub(basePayload.subject)) || basePayload.subject;
+        }
+        basePayload[authorKey] = author;
+        rowsToSave = [basePayload];
+      }
+
       const { data, error } = editing
-        ? await supabase.from(config.table).update(payload).eq("id", editing.id).select()
-        : await supabase.from(config.table).insert([payload]).select();
+        ? await supabase.from(config.table).update(rowsToSave[0]).eq("id", editing.id).select()
+        : await supabase.from(config.table).insert(rowsToSave).select();
       setSaving(false);
       if (error) { toast.error(error.message); return; }
       logAction(supabase, {
         email: scope?.staff?.email, name: scope?.staff?.name, role: "staff",
         action: editing ? `${config.table}_update` : `${config.table}_add`,
         targetTable: config.table, recordId: data?.[0]?.id,
-        details: { class: payload.class, subject: payload.subject, title: payload.title || payload.topic || "" },
+        details: {
+          class: rowsToSave.map((r) => r.class).join(", "),
+          subject: rowsToSave[0]?.subject,
+          title: rowsToSave[0]?.title || rowsToSave[0]?.topic || "",
+          count: rowsToSave.length,
+        },
       });
       setShow(false);
       if (editing) setRows((rs) => rs.map((r) => (r.id === editing.id ? { ...r, ...data[0] } : r)));
-      else setRows((rs) => [data[0], ...rs]);
-      toast.success(editing ? "Updated." : "Saved.");
+      else setRows((rs) => [...(data || []), ...rs]);
+      toast.success(editing ? "Updated." : `Saved to ${rowsToSave.length} class${rowsToSave.length === 1 ? "" : "es"}.`);
     };
 
     const remove = async (r) => {
@@ -350,10 +395,17 @@ export function makeAcademicsPage(config) {
                   <label className="ap-label">{c.label}{c.required ? " *" : ""}</label>
                   {c.type === "textarea" ? (
                     <textarea className="ap-input" rows={c.rows || 4} value={form[c.key] || ""} placeholder={c.placeholder} onChange={(e) => setField(c.key, e.target.value)} />
+                  ) : c.type === "select" && c.key === "class" && multiClass && !editing ? (
+                    <select className="ap-input" multiple value={form[c.key] || []} onChange={(e) => setField(c.key, Array.from(e.target.selectedOptions).map((o) => o.value))}>
+                      <option value="">Select…</option>
+                      {classes.map((o) => (
+                        <option key={o} value={o}>{o}</option>
+                      ))}
+                    </select>
                   ) : c.type === "select" ? (
                     <select className="ap-input" value={form[c.key] || ""} onChange={(e) => setField(c.key, e.target.value)}>
                       <option value="">Select…</option>
-                      {(c.key === "class" ? classes : c.key === "subject" ? subjectsFor(form.class) : c.options || []).map((o) => (
+                      {(c.key === "class" ? classes : c.key === "subject" ? (multiClass && Array.isArray(form.class) ? subjectsForClasses(form.class) : subjectsFor(form.class)) : c.options || []).map((o) => (
                         <option key={o} value={o}>{o}</option>
                       ))}
                     </select>
